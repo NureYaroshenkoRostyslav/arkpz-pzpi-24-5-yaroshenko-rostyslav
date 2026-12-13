@@ -42,6 +42,9 @@ class SQLAlchemyRepository[ModelT: Base]:
         self._session.delete(entity)
         self._session.flush()
 
+    def flush(self) -> None:
+        self._session.flush()
+
     def lock(self, entity: ModelT) -> ModelT:
         primary_key = inspect(self.model).primary_key
         identity = inspect(entity).identity or ()

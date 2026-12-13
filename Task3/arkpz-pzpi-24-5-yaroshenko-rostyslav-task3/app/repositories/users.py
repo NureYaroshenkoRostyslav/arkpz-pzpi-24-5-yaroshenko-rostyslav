@@ -1,7 +1,9 @@
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 
 from sqlalchemy import or_, select, update
+from sqlalchemy.dialects.postgresql import insert
 
 from app.core.constants import Search
 from app.core.enums import UserRole
@@ -38,6 +40,16 @@ class UserRepository(SQLAlchemyRepository[User]):
             stmt = stmt.where(User.is_active.is_(is_active))
         return self._paginate(stmt, limit, offset)
 
+    def get_active_caregiver(self, email: str) -> User | None:
+        stmt = select(User).where(
+            User.email == email.lower(), User.role == UserRole.CAREGIVER, User.is_active.is_(True)
+        )
+        return self._session.scalar(stmt)
+
+    def list_active_admins(self) -> Sequence[User]:
+        stmt = select(User).where(User.role == UserRole.ADMIN, User.is_active.is_(True)).order_by(User.id)
+        return self._session.scalars(stmt).all()
+
 
 class RefreshTokenRepository(SQLAlchemyRepository[RefreshToken]):
     model = RefreshToken
@@ -65,6 +77,15 @@ class RefreshTokenRepository(SQLAlchemyRepository[RefreshToken]):
 class HealthProfileRepository(OwnedRepository[HealthProfile]):
     model = HealthProfile
 
+    def get_primary(self, owner_id: uuid.UUID) -> HealthProfile | None:
+        stmt = (
+            select(HealthProfile)
+            .where(HealthProfile.owner_id == owner_id, HealthProfile.is_primary.is_(True))
+            .order_by(HealthProfile.created_at, HealthProfile.id)
+            .limit(1)
+        )
+        return self._session.scalar(stmt)
+
     def clear_primary(self, owner_id: uuid.UUID, keep_id: uuid.UUID) -> None:
         self._session.execute(
             update(HealthProfile)
@@ -75,6 +96,23 @@ class HealthProfileRepository(OwnedRepository[HealthProfile]):
 
 class NotificationRepository(SQLAlchemyRepository[Notification]):
     model = Notification
+
+    def add_once(self, notification: Notification) -> bool:
+        stmt = (
+            insert(Notification)
+            .values(
+                id=uuid.uuid4(),
+                user_id=notification.user_id,
+                kind=notification.kind,
+                title=notification.title,
+                body=notification.body,
+                is_read=False,
+                dedupe_key=notification.dedupe_key,
+            )
+            .on_conflict_do_nothing(index_elements=[Notification.user_id, Notification.dedupe_key])
+            .returning(Notification.id)
+        )
+        return self._session.scalar(stmt) is not None
 
     def list_for_user(
         self, user_id: uuid.UUID, unread_only: bool, limit: int, offset: int
