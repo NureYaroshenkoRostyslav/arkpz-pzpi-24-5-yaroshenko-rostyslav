@@ -24,18 +24,25 @@ from app.schemas.users import (
 )
 from app.services.audit import AuditService
 from app.services.base import BaseService
+from app.services.intake_planning import IntakePlanner
 
 
 class UserService(BaseService):
-    def __init__(self, session: Session, hasher: PasswordHasher, audit: AuditService) -> None:
+    def __init__(
+        self, session: Session, hasher: PasswordHasher, audit: AuditService, planner: IntakePlanner
+    ) -> None:
         super().__init__(session)
         self._users = UserRepository(session)
         self._refresh_tokens = RefreshTokenRepository(session)
         self._hasher = hasher
+        self._planner = planner
         self._audit = audit
 
     def update_me(self, user: User, data: UserUpdate) -> User:
+        is_moved = data.timezone is not None and data.timezone != user.timezone
         self._apply_changes(user, data)
+        if is_moved:
+            self._planner.replan_owner(user)
         self._commit()
         return self._refresh(user)
 
@@ -76,20 +83,12 @@ class UserService(BaseService):
         self._commit()
         return self._refresh(user)
 
-    def admin_delete(self, admin: User, user_id: uuid.UUID, ip_address: str | None) -> None:
-        user = self.get(user_id)
-        if user.id == admin.id:
-            raise PermissionDeniedError("cannot_change_self")
-        self._audit.record(
-            AuditAction.USER_DELETE, "user", user.id, admin.id, ip_address, {"email": user.email}
-        )
-        self._users.delete(user)
-        self._commit()
-
 
 class HealthProfileService(BaseService):
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, audit: AuditService) -> None:
         super().__init__(session)
+        self._users = UserRepository(session)
+        self._audit = audit
         self._profiles = HealthProfileRepository(session)
 
     def list(self, owner: User, limit: int, offset: int) -> PageResult[HealthProfile]:
@@ -116,6 +115,29 @@ class HealthProfileService(BaseService):
 
     def delete(self, owner: User, profile_id: uuid.UUID) -> None:
         self._profiles.delete(self.get(owner, profile_id))
+        self._commit()
+
+    def assign_caregiver(
+        self, owner: User, profile_id: uuid.UUID, email: str, ip_address: str | None
+    ) -> HealthProfile:
+        profile = self.get(owner, profile_id)
+        caregiver = self._users.get_active_caregiver(email)
+        if caregiver is None or caregiver.id == owner.id:
+            raise NotFoundError("caregiver")
+        profile.caregiver_id = caregiver.id
+        self._audit.record(
+            AuditAction.CAREGIVER_ASSIGN,
+            "health_profile",
+            profile.id,
+            owner.id,
+            ip_address,
+            {"caregiver_id": str(caregiver.id)},
+        )
+        self._commit()
+        return self._refresh(profile)
+
+    def remove_caregiver(self, owner: User, profile_id: uuid.UUID) -> None:
+        self.get(owner, profile_id).caregiver_id = None
         self._commit()
 
     def _keep_single_primary(self, owner: User, profile: HealthProfile) -> None:
