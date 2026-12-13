@@ -124,7 +124,8 @@ class DrugService(BaseService):
             Instruction(
                 drug_id=drug_id,
                 version=self._instructions.next_version(drug_id, data.language),
-                **data.model_dump(),
+                **data.model_dump(exclude={"dosage_rules"}),
+                dosage_rules=[rule.model_dump(mode="json") for rule in data.dosage_rules],
             )
         )
         self._audit.record(
