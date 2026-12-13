@@ -8,16 +8,17 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  PROJECT_DIR: Task2/arkpz-pzpi-24-5-yaroshenko-rostyslav-task2
-
 jobs:
   quality:
-    name: Lint, types, migrations, tests
+    name: Lint, types, migrations, tests (task ${{ matrix.task }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [2, 3]
     defaults:
       run:
-        working-directory: ${{ env.PROJECT_DIR }}
+        working-directory: Task${{ matrix.task }}/arkpz-pzpi-24-5-yaroshenko-rostyslav-task${{ matrix.task }}
     services:
       postgres:
         image: postgres:17
@@ -33,6 +34,7 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
+      PROJECT_DIR: Task${{ matrix.task }}/arkpz-pzpi-24-5-yaroshenko-rostyslav-task${{ matrix.task }}
       DATABASE_URL: postgresql+psycopg://likolens@localhost:5432/likolens
       TEST_DATABASE_URL: postgresql+psycopg://likolens@localhost:5432/likolens_test
     steps:
@@ -74,10 +76,16 @@ jobs:
         run: pytest
 
   docker:
-    name: Docker image
+    name: Docker image (task ${{ matrix.task }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [2, 3]
+    env:
+      PROJECT_DIR: Task${{ matrix.task }}/arkpz-pzpi-24-5-yaroshenko-rostyslav-task${{ matrix.task }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Build image
-        run: docker build --tag likolens-api "$PROJECT_DIR"
+        run: docker build --tag "likolens-api:task${{ matrix.task }}" "$PROJECT_DIR"
