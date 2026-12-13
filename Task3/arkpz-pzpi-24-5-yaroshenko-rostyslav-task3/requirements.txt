@@ -11,3 +11,7 @@ PyJWT==2.15.1
 argon2-cffi==25.1.0
 cryptography==51.0.1
 tzdata==2026.6
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
+pillow==13.0.0
+pytesseract==0.3.13

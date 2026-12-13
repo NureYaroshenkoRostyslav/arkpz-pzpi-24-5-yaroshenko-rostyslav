@@ -1,6 +1,6 @@
 [project]
 name = "likolens-api"
-version = "0.2.0"
+version = "0.3.0"
 requires-python = ">=3.12"
 
 [tool.pytest.ini_options]
@@ -30,3 +30,7 @@ exclude = ["alembic/versions"]
 module = ["tests.*"]
 disallow_any_generics = false
 warn_return_any = false
+
+[[tool.mypy.overrides]]
+module = ["pytesseract.*"]
+ignore_missing_imports = true
