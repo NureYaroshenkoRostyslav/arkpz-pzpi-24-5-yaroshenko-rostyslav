@@ -3,15 +3,21 @@ from datetime import date
 
 from sqlalchemy.orm import Session
 
+from app.core.clock import utc_now
 from app.core.enums import CabinetItemStatus
 from app.core.exceptions import ConflictError, NotFoundError
 from app.models import CabinetItem, StorageLocation, User
 from app.repositories.base import PageResult
-from app.repositories.cabinet import CabinetItemRepository, StorageLocationRepository
+from app.repositories.cabinet import (
+    CabinetItemRepository,
+    ItemPlacementRepository,
+    StorageLocationRepository,
+)
 from app.repositories.drugs import DrugRepository
 from app.repositories.users import HealthProfileRepository
 from app.schemas.cabinet import CabinetItemCreate, CabinetItemUpdate, LocationCreate, LocationUpdate
 from app.services.base import BaseService
+from app.services.intake_planning import IntakePlanner
 
 
 class StorageLocationService(BaseService):
@@ -52,8 +58,10 @@ class StorageLocationService(BaseService):
 
 
 class CabinetService(BaseService):
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, planner: IntakePlanner) -> None:
         super().__init__(session)
+        self._planner = planner
+        self._placements = ItemPlacementRepository(session)
         self._items = CabinetItemRepository(session)
         self._drugs = DrugRepository(session)
         self._locations = StorageLocationRepository(session)
@@ -81,6 +89,7 @@ class CabinetService(BaseService):
             raise NotFoundError("drug")
         self._ensure_references_owned(owner, data.location_id, data.profile_id)
         item = self._items.add(CabinetItem(owner_id=owner.id, **data.model_dump()))
+        self._placements.move(item.id, item.location_id, utc_now())
         self._commit()
         return self._refresh(item)
 
@@ -91,7 +100,15 @@ class CabinetService(BaseService):
             data.location_id if "location_id" in data.model_fields_set else None,
             data.profile_id if "profile_id" in data.model_fields_set else None,
         )
+        previous_location_id, previous_expiry = item.location_id, item.expiry_date
         self._apply_changes(item, data)
+        self._items.flush()
+        if item.location_id != previous_location_id:
+            self._placements.move(item.id, item.location_id, utc_now())
+        if item.status is not CabinetItemStatus.ACTIVE:
+            self._planner.stop_item(item, utc_now())
+        elif item.expiry_date != previous_expiry:
+            self._planner.replan_item(owner, item)
         self._commit()
         return self._refresh(item)
 
