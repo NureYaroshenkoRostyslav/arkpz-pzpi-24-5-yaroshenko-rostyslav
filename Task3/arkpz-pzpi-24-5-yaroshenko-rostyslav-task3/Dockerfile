@@ -8,6 +8,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-ukr \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN useradd --create-home --uid 10001 likolens
 
 COPY requirements.txt .
@@ -18,7 +22,7 @@ COPY alembic ./alembic
 COPY app ./app
 COPY scripts ./scripts
 
-RUN mkdir uploads && chown likolens:likolens uploads
+RUN mkdir uploads backups && chown likolens:likolens uploads backups
 
 USER likolens
 

@@ -1,8 +1,8 @@
-name: likolens
+name: likolens-lab3
 
 x-app: &app
   build: .
-  image: likolens-api
+  image: likolens-api-lab3
   env_file: .env
   environment:
     DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:?set POSTGRES_DB in .env}
@@ -41,8 +41,25 @@ services:
       - "${API_PORT:-8000}:8000"
     volumes:
       - uploads:/app/uploads
+      - backups:/app/backups
+    restart: unless-stopped
+
+  worker:
+    <<: *app
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      disable: true
+    volumes:
+      - uploads:/app/uploads
+      - backups:/app/backups
     restart: unless-stopped
 
 volumes:
   db-data:
   uploads:
+  backups:
