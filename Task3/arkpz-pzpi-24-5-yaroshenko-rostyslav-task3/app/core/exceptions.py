@@ -34,6 +34,11 @@ class PermissionDeniedError(AppError):
     code = "forbidden"
 
 
+class PlanLimitError(AppError):
+    status_code = HTTPStatus.FORBIDDEN
+    code = "plan_limit_exceeded"
+
+
 class DomainValidationError(AppError):
     status_code = HTTPStatus.UNPROCESSABLE_ENTITY
     code = "invalid_data"

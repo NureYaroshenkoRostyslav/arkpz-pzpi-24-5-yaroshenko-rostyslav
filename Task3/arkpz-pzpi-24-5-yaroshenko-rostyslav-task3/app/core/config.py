@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "LikoLens API"
-    app_version: str = "0.2.0"
+    app_version: str = "0.3.0"
     app_description: str = "REST API серверної частини програмної системи LikoLens"
     api_prefix: str = "/api/v1"
 
@@ -36,6 +36,9 @@ class Settings(BaseSettings):
 
     upload_dir: Path = BASE_DIR / "uploads"
     max_upload_mb: int = 8
+    backup_dir: Path = BASE_DIR / "backups"
+    tesseract_cmd: str | None = None
+    worker_poll_seconds: int = Field(30, ge=1)
 
     schedule_horizon_days: int = 30
 
