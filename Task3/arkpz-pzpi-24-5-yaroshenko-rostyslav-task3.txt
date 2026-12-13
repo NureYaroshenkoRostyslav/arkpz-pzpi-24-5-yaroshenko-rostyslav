@@ -1,0 +1,1270 @@
+МІНІСТЕРСТВО ОСВІТИ І НАУКИ УКРАЇНИ
+ХАРКІВСЬКИЙ НАЦІОНАЛЬНИЙ УНІВЕРСИТЕТ РАДІОЕЛЕКТРОНІКИ
+
+Кафедра «Програмна інженерія»
+
+Звіт до лабораторної роботи №3 з дисципліни
+«Аналіз та рефакторинг коду програмного забезпечення»
+на тему «РОЗРОБКА БІЗНЕС-ЛОГІКИ ТА ФУНКЦІЙ АДМІНІСТРУВАННЯ СЕРВЕРНОЇ ЧАСТИНИ ПРОГРАМНОЇ СИСТЕМИ»
+
+Виконав: здобувач ПЗПІ-24-5 Ярошенко Р. С.
+Перевірив: асистент кафедри ПІ Дашенков Д. С.
+
+Харків 2026
+
+ЗМІСТ
+
+1 ІСТОРІЯ ЗМІН
+2 ЗАВДАННЯ
+3 ОПИС ВИКОНАНОЇ РОБОТИ
+  3.1 Будова серверної частини
+  3.2 Бізнес-логіка та математичні методи
+  3.3 Діаграма діяльності
+  3.4 Діаграма взаємодії
+  3.5 Функції адміністрування
+  3.6 Специфікація нових ендпоінтів
+  3.7 Фрагменти коду бізнес-логіки
+  3.8 Фрагменти коду адміністрування
+  3.9 Перевірка роботи
+4 ВИСНОВКИ
+ДОДАТОК А Відеозапис
+ДОДАТОК Б Програмний код
+
+1 ІСТОРІЯ ЗМІН
+
+У таблиці 1 наведено історію змін звіту та програмного коду лабораторної роботи.
+
+Таблиця 1 – Історія змін
+№ | Дата | Версія звіту | Опис змін та виправлень
+1 | 13.12.2026 | 0.1 | Створено структуру звіту, розроблено бізнес-логіку та функції адміністрування
+2 | 13.12.2026 | 0.2 | Додано UML-діаграми, фрагменти коду та результати перевірки
+3 | 13.12.2026 | 0.3 | Виправлено помилки, знайдені під час огляду коду; додано історію місць зберігання
+
+2 ЗАВДАННЯ
+
+Метою лабораторної роботи є розроблення бізнес-логіки та функцій адміністрування серверної частини програмної системи LikoLens.
+Відповідно до завдання потрібно:
+– розробити бізнес-логіку серверної частини, зокрема математичні методи обробки даних;
+– розробити функції адміністрування серверної частини;
+– створити UML-діаграму діяльності та UML-діаграму взаємодії для серверної частини;
+– перевірити роботу бізнес-логіки та функцій адміністрування;
+– оновити програмний код у GitHub-репозиторії та записати відео з демонстрацією роботи.
+Функціональність серверної частини визначено в розділі 3.1 документа Vision & Scope (лабораторна робота №1). Основою є база даних і REST API, розроблені в лабораторній роботі №2.
+
+3 ОПИС ВИКОНАНОЇ РОБОТИ
+
+3.1 Будова серверної частини
+
+Серверна частина зберігає шарову архітектуру лабораторної роботи №2: маршрути API викликають сервіси, сервіси працюють із базою даних через репозиторії. У цій роботі додано три компоненти та окремий процес:
+– app/domain – математичні методи та правила предметної області. Функції цього пакета не звертаються до бази даних і мережі, тому їх легко перевірити модульними тестами;
+– app/resources – словник медичних термінів і словник основ назв хвороб у форматі JSON;
+– app/integrations – доступ до бібліотек OpenCV і Tesseract через інтерфейс PackageReader;
+– app/worker.py – процес, який за розкладом виконує фонові завдання.
+Усі ваги, пороги та інтервали зібрано в модулі app/core/constants.py. Значення, які адміністратор може змінювати під час роботи системи, зберігаються в таблиці system_settings. Схему бази даних розширює міграція 0002: додано таблиці job_states і certificates та нові поля наявних таблиць. Міграція 0003 додає таблицю item_placements з історією місць зберігання препаратів і прив'язує кожен показник до місця, де його виміряно.
+
+3.2 Бізнес-логіка та математичні методи
+
+Розпізнавання препарату. Фотографію зменшують до 1800 пікселів за більшою стороною, переводять у відтінки сірого, підвищують контраст методом CLAHE та вирівнюють нахил. Спочатку сервер шукає штрихкод EAN-13 і перевіряє його контрольну цифру. Якщо штрихкод не знайдено, текст упаковки розпізнає Tesseract українською та англійською мовами. Для кожного препарату-кандидата обчислюється зважена оцінка схожості:
+S = 0,5·N + 0,2·D + 0,15·F + 0,15·M,
+де N, F, M – схожість назви, лікарської форми та виробника за коефіцієнтом Жаккара на множинах триграм, D – збіг дозування. Перед порівнянням кирилицю транслітерують, а одиниці дозування зводять до спільних (наприклад, 0,5 г = 500 мг). Якщо в довіднику не вказано дозування або виробника, оцінку ділять на суму ваг відомих ознак. За S не менше 0,85 препарат вважається визначеним, за S від 0,6 до 0,85 користувач отримує до трьох кандидатів, за меншого значення – пропозицію ручного пошуку. Два кандидати з однаковою найвищою оцінкою теж потребують вибору. Остаточний вибір завжди підтверджує користувач.
+Спрощення інструкцій. Спрощувач працює за правилами: пояснює медичні терміни за словником, ділить текст на речення, а протипоказання та побічні реакції – на пункти. Після цього перевіряється, що набір чисел у спрощеному тексті збігається з набором чисел в офіційному. Якщо хоча б одне число втрачено або змінено, користувач бачить офіційний текст розділу. Результат зберігається для кожної версії інструкції, мови та рівня складності. Спрощувач підключено через інтерфейс TextSimplifier, тому його можна замінити мовною моделлю без зміни сервісу.
+Персоналізація. Теги протипоказань порівнюються з віком, вагітністю, алергіями та хронічними хворобами з профілю здоров'я. Теги, які не вдалося перевірити автоматично, повертаються окремим списком, щоб система не створювала хибного враження безпеки. Рядок дозування обирається за віком і масою тіла.
+Контроль прийому. Моменти прийому обчислюються в часовому поясі користувача з урахуванням переходу на літній час і зберігаються в UTC. Після зміни розкладу або часового поясу вже прийнята доза враховується в плані на поточний день, тому повторно не планується. Прийом проходить стани «заплановано», «нагадано», «відкладено» (до трьох разів по 10 хвилин) і завершується станом «прийнято» або «пропущено» (60 хвилин без підтвердження). Про пропуск сповіщається також опікун. Якщо препарат закінчився або прострочений, його розклад зупиняється. Показник дотримання розкладу: A = (прийнято / заплановано)·100 %. Якщо залишку вистачає менше ніж на три дні, система пропонує поповнити запас.
+Умови зберігання. Допустимі межі для місця зберігання – перетин вимог усіх препаратів у ньому: найбільша з мінімальних температур, найменша з максимальних і найменша гранична вологість. Якщо перетин порожній, користувач отримує назви несумісних препаратів і пораду зберігати їх окремо.
+Інциденти. Інцидент відкривається після трьох поспіль показників поза межами. Він критичний, якщо відхилення температури перевищує 2 °C, порушення триває понад 30 хвилин або замерз препарат, який зберігають при 2–8 °C. Для кожного місця та параметра може бути лише один активний інцидент; це гарантує частковий унікальний індекс бази даних. Показники, що надійшли із запізненням, продовжують наявний інцидент, а не створюють новий.
+Середня кінетична температура (MKT) враховує, що швидкість розкладання речовини зростає з температурою експоненційно за рівнянням Арреніуса:
+Tk = (ΔH/R) / (–ln((Σ e^(–ΔH/(R·Ti))) / n)),
+де ΔH = 83,144 кДж/моль, R = 8,3144 Дж/(моль·К), Ti – виміряна температура в кельвінах, n – кількість вимірювань. MKT обчислюється за 24 години та 30 днів. Для кожної упаковки враховуються показники всіх місць, де вона перебувала, лише за час перебування в них. Тому перенесення перегрітого препарату в холодильник не приховує ризик, а переміщення IoT-модуля не змінює минулих показників. Щоб уникнути втрати точності, з експонент попередньо виносять найбільшу. Якщо MKT вища за допустиму, препарат позначається як такий, що може мати знижену ефективність. Окремо накопичується час понад допустимою температурою. Поки ризик зберігається, сповіщення повторюється не частіше ніж раз на сім днів.
+Тарифні плани. Безкоштовний план обмежує кількість розпізнавань на місяць (10), препаратів у розкладі (3) і пристроїв (1). Під час перевірки рядок користувача блокується, тому одночасні запити не можуть обійти ліміт.
+
+3.3 Діаграма діяльності
+
+На рисунку 1 наведено UML-діаграму діяльності для обробки пакета показників IoT-модуля: від автентифікації пристрою до відкриття або закриття інциденту та передавання модулю нових меж.
+
+[Рисунок 1 – UML-діаграма діяльності: обробка показників і ведення інцидентів]
+
+3.4 Діаграма взаємодії
+
+На рисунку 2 наведено UML-діаграму взаємодії (послідовності) для розпізнавання препарату за фотографією. Запис про розпізнавання фіксується до початку OCR, щоб тривала обробка зображення не утримувала блокування рядка користувача.
+
+[Рисунок 2 – UML-діаграма взаємодії: розпізнавання препарату за фотографією]
+
+3.5 Функції адміністрування
+
+Функції адміністрування доступні лише ролі «адміністратор». Дії, що змінюють стан системи, записуються до журналу аудиту.
+– Користувачі та довідник: перегляд, блокування, ролі та тарифні плани, керування препаратами й версіями інструкцій (основу реалізовано в лабораторній роботі №2).
+– Налаштування: ліміти планів, правила прийому, терміни сповіщень, пороги моніторингу, кількість резервних копій і строк зберігання фотографій. Змінюються лише передані параметри, невідомі відхиляються.
+– Експорт та імпорт довідника у JSON і CSV. Імпорт виконується повністю або не виконується зовсім, повертає помилки за номерами рядків і має режим пробного запуску.
+– Резервне копіювання: щодня за розкладом і на вимогу. Копія – ZIP-архів із даними таблиць, контрольними сумами SHA-256 і відбитком схеми.
+– Відновлення: архів перевіряється до зміни даних, автоматично створюється страхова копія, а заміна даних відбувається в одній транзакції. Після відновлення всі сеанси користувачів завершуються.
+– Сертифікати: власний центр сертифікації ECDSA P-256, випуск сертифікатів сервера та IoT-пристроїв, відкликання, список відкликаних сертифікатів і сповіщення за 30 днів до завершення строку дії.
+– Стан системи: статистика, стан фонових завдань та їх запуск вручну.
+Фонові завдання наведено в таблиці 2. Консультативне блокування PostgreSQL не дозволяє двом процесам одночасно виконувати те саме завдання. Невдале або перерване завдання повторюється не раніше ніж через 5 хвилин, не чекаючи повного періоду.
+
+Таблиця 2 – Фонові завдання
+Завдання | Період | Призначення
+intake_lifecycle | 1 хв | Нагадування про прийом і фіксація пропусків
+device_monitoring | 1 хв | Виявлення пристроїв без зв'язку понад 10 хвилин
+expiry_control | 1 год | Сповіщення за 30 і 7 днів, зняття прострочених препаратів із розкладу
+storage_risk | 1 год | Розрахунок MKT і сповіщення про ризик
+intake_planning | 12 год | Продовження графіка прийомів
+certificate_expiry | 24 год | Контроль строку дії сертифікатів
+photo_retention | 24 год | Видалення фотографій, старших за 30 днів
+database_backup | 24 год | Створення копії та видалення застарілих копій
+
+3.6 Специфікація нових ендпоінтів
+
+REST API розширено: тепер він містить 89 операцій. Додані операції наведено в таблиці 3, повна специфікація OpenAPI доступна у Swagger UI та у файлі docs/openapi.json.
+
+Таблиця 3 – Нові операції REST API
+Метод | Шлях | Призначення
+GET | /users/me/usage | Використання лімітів тарифного плану
+GET | /users/me/export | Експорт персональних даних
+POST | /users/me/delete | Видалення облікового запису
+PUT | /users/me/profiles/{profile_id}/caregiver | Призначення опікуна
+DELETE | /users/me/profiles/{profile_id}/caregiver | Вилучення опікуна
+GET | /drugs/{drug_id}/instruction/adapted | Спрощена персоналізована інструкція
+GET | /locations/{location_id}/state | Поточні показники, межі та конфлікти
+GET | /locations/{location_id}/risk | MKT і оцінка ризику препаратів
+GET | /intakes/adherence | Показник дотримання розкладу
+GET | /admin/statistics | Статистика та стан системи
+GET | /admin/settings | Перегляд налаштувань
+PUT | /admin/settings | Зміна налаштувань
+GET | /admin/catalog/export | Експорт довідника (JSON, CSV)
+POST | /admin/catalog/import | Імпорт довідника (JSON, CSV)
+GET | /admin/backups | Список резервних копій
+POST | /admin/backups | Створення резервної копії
+POST | /admin/backups/{name}/restore | Відновлення з копії
+DELETE | /admin/backups/{name} | Видалення копії
+GET | /admin/certificates | Список сертифікатів
+POST | /admin/certificates | Випуск сертифіката
+GET | /admin/certificates/revocation-list | Список відкликаних сертифікатів
+POST | /admin/certificates/{certificate_id}/revoke | Відкликання сертифіката
+GET | /admin/jobs | Стан фонових завдань
+POST | /admin/jobs/{name}/run | Запуск завдання вручну
+
+3.7 Фрагменти коду бізнес-логіки
+
+У лістингу 1 наведено обчислення зваженої оцінки схожості препарату та вибір результату розпізнавання.
+
+Лістинг 1 – Оцінювання та ранжування препаратів
+  1  def trigram_similarity(left: str, right: str) -> float:
+  2      left_set, right_set = trigrams(left), trigrams(right)
+  3      union = len(left_set | right_set)
+  4      return len(left_set & right_set) / union if union else 0.0
+  5  
+  6  def score_drug(reference: DrugReference, text: str) -> MatchScore:
+  7      name = max((best_window_similarity(candidate, text) for candidate in reference.names), default=0.0)
+  8      form = best_window_similarity(reference.dosage_form, text)
+  9      strength = strength_similarity(reference.strength, text) if reference.strength else None
+ 10      manufacturer = best_window_similarity(reference.manufacturer, text) if reference.manufacturer else None
+ 11      weighted = [
+ 12          (RecognitionRules.NAME_WEIGHT, name),
+ 13          (RecognitionRules.STRENGTH_WEIGHT, strength),
+ 14          (RecognitionRules.FORM_WEIGHT, form),
+ 15          (RecognitionRules.MANUFACTURER_WEIGHT, manufacturer),
+ 16      ]
+ 17      known = [(weight, score) for weight, score in weighted if score is not None]
+ 18      total = sum(weight * score for weight, score in known) / sum(weight for weight, _ in known)
+ 19      return MatchScore(reference.drug_id, name, strength, form, manufacturer, total)
+ 20  
+ 21  def rank_drugs(references: Iterable[DrugReference], text: str) -> list[MatchScore]:
+ 22      scores = (score_drug(reference, text) for reference in references)
+ 23      relevant = [score for score in scores if score.total >= RecognitionRules.CANDIDATE_SCORE]
+ 24      relevant.sort(key=lambda score: score.total, reverse=True)
+ 25      return relevant[: RecognitionRules.MAX_CANDIDATES]
+ 26  
+ 27  def classify(ranked: Sequence[MatchScore]) -> RecognitionStatus:
+ 28      if not ranked:
+ 29          return RecognitionStatus.FAILED
+ 30      best = ranked[0]
+ 31      is_unique = len(ranked) == 1 or ranked[1].total < best.total
+ 32      if best.total >= RecognitionRules.CONFIDENT_SCORE and is_unique:
+ 33          return RecognitionStatus.DONE
+ 34      return RecognitionStatus.AMBIGUOUS
+
+У лістингу 2 наведено розрахунок середньої кінетичної температури та часу понад допустимою температурою.
+
+Лістинг 2 – Середня кінетична температура
+  1  def mean_kinetic_temperature(temperatures_c: Sequence[float]) -> float | None:
+  2      if not temperatures_c:
+  3          return None
+  4      exponents = [-_ENERGY_RATIO_K / (value + KineticModel.KELVIN_OFFSET) for value in temperatures_c]
+  5      peak = max(exponents)
+  6      mean_rate = math.fsum(math.exp(exponent - peak) for exponent in exponents) / len(exponents)
+  7      return _ENERGY_RATIO_K / -(peak + math.log(mean_rate)) - KineticModel.KELVIN_OFFSET
+  8  
+  9  def time_above(points: Sequence[TemperaturePoint], limit_c: float) -> timedelta:
+ 10      return sum(
+ 11          (
+ 12              min(following.measured_at - current.measured_at, KineticModel.MAX_READING_GAP)
+ 13              for current, following in pairwise(points)
+ 14              if current.celsius > limit_c
+ 15          ),
+ 16          timedelta(),
+ 17      )
+
+У лістингу 3 наведено виявлення серій відхилень і визначення рівня інциденту.
+
+Лістинг 3 – Виявлення інцидентів
+  1  def detect_episodes(
+  2      samples: Iterable[Sample], allowed: AllowedRange, ongoing_since: datetime | None = None
+  3  ) -> list[Episode]:
+  4      episodes: list[Episode] = []
+  5      streak: list[Sample] = []
+  6      for sample in samples:
+  7          if allowed.deviation(sample.value) > 0:
+  8              streak.append(sample)
+  9              continue
+ 10          if _is_confirmed(streak, ongoing_since):
+ 11              episodes.append(_build_episode(streak, allowed, ongoing_since, ended_at=sample.measured_at))
+ 12          streak = []
+ 13          ongoing_since = None
+ 14      if streak and _is_confirmed(streak, ongoing_since):
+ 15          episodes.append(_build_episode(streak, allowed, ongoing_since, ended_at=None))
+ 16      return episodes
+ 17  
+ 18  def classify_severity(parameter: AlertParameter, allowed: AllowedRange, episode: Episode) -> AlertSeverity:
+ 19      if episode.duration > MonitoringRules.CRITICAL_DURATION:
+ 20          return AlertSeverity.CRITICAL
+ 21      if parameter is AlertParameter.TEMPERATURE and (
+ 22          episode.max_deviation > MonitoringRules.CRITICAL_DEVIATION_C or _is_frozen(allowed, episode)
+ 23      ):
+ 24          return AlertSeverity.CRITICAL
+ 25      return AlertSeverity.WARNING
+ 26  
+ 27  def _is_frozen(allowed: AllowedRange, episode: Episode) -> bool:
+ 28      is_cold_chain = (
+ 29          allowed.low is not None
+ 30          and allowed.low > MonitoringRules.FREEZING_POINT_C
+ 31          and allowed.high is not None
+ 32          and allowed.high <= MonitoringRules.COLD_CHAIN_MAX_C
+ 33      )
+ 34      return (
+ 35          is_cold_chain
+ 36          and episode.lowest_value is not None
+ 37          and episode.lowest_value <= MonitoringRules.FREEZING_POINT_C
+ 38      )
+
+У лістингу 4 наведено обчислення спільних умов зберігання та пошук несумісних препаратів.
+
+Лістинг 4 – Перетин вимог до зберігання
+  1  def intersect_requirements(requirements: Sequence[StorageRequirement]) -> StorageConditions:
+  2      lower_bounds = [(item.temp_min, item.drug_name) for item in requirements if item.temp_min is not None]
+  3      upper_bounds = [(item.temp_max, item.drug_name) for item in requirements if item.temp_max is not None]
+  4      humidity_limits = [item.humidity_max for item in requirements if item.humidity_max is not None]
+  5      conflicts = tuple(
+  6          StorageConflict(warmer_drug=warmer, colder_drug=colder, required_min=low, allowed_max=high)
+  7          for (low, warmer), (high, colder) in product(lower_bounds, upper_bounds)
+  8          if low > high
+  9      )
+ 10      has_range = not conflicts
+ 11      return StorageConditions(
+ 12          temp_min=max((bound for bound, _ in lower_bounds), default=None) if has_range else None,
+ 13          temp_max=min((bound for bound, _ in upper_bounds), default=None) if has_range else None,
+ 14          humidity_max=min(humidity_limits, default=None),
+ 15          protect_from_light=any(item.protect_from_light for item in requirements),
+ 16          conflicts=conflicts,
+ 17      )
+
+У лістингу 5 наведено побудову моментів прийому та розрахунок показника дотримання розкладу.
+
+Лістинг 5 – Графік прийому
+  1  def build_intake_moments(
+  2      intake_times: Sequence[time],
+  3      start_date: date,
+  4      end_date: date | None,
+  5      timezone: str,
+  6      now: datetime,
+  7      horizon_days: int,
+  8      settled_today: int = 0,
+  9  ) -> list[datetime]:
+ 10      zone = ZoneInfo(timezone)
+ 11      today_local = now.astimezone(zone).date()
+ 12      first_day = max(start_date, today_local)
+ 13      last_day = today_local + timedelta(days=horizon_days)
+ 14      if end_date is not None:
+ 15          last_day = min(last_day, end_date)
+ 16  
+ 17      moments: list[datetime] = []
+ 18      day = first_day
+ 19      while day <= last_day:
+ 20          planned = sorted(datetime.combine(day, value, tzinfo=zone).astimezone(UTC) for value in intake_times)
+ 21          upcoming = [moment for moment in planned if moment > now]
+ 22          if day == today_local:
+ 23              remaining = max(len(planned) - settled_today, 0)
+ 24              upcoming = upcoming[max(len(upcoming) - remaining, 0) :]
+ 25          moments.extend(upcoming)
+ 26          day += timedelta(days=1)
+ 27      return moments
+ 28  
+ 29  def adherence_rate(taken: int, planned: int) -> Decimal | None:
+ 30      if planned == 0:
+ 31          return None
+ 32      return (Decimal(taken) * 100 / Decimal(planned)).quantize(
+ 33          IntakeRules.PERCENT_STEP, rounding=ROUND_HALF_UP
+ 34      )
+
+У лістингу 6 наведено спрощення розділу інструкції з перевіркою чисел.
+
+Лістинг 6 – Спрощення з перевіркою чисел
+  1  def numbers_are_preserved(source: str, items: Sequence[str]) -> bool:
+  2      return extract_numbers(source) == extract_numbers(" ".join(items))
+  3  
+  4  def simplify_section(
+  5      section: InstructionSection,
+  6      text: str,
+  7      level: InstructionLevel,
+  8      language: Locale,
+  9      simplifier: TextSimplifier,
+ 10  ) -> SimplifiedSection:
+ 11      source = text
+ 12      if level is InstructionLevel.SHORT and section not in InstructionRules.CRITICAL_SECTIONS:
+ 13          source = " ".join(split_sentences(text)[: InstructionRules.SHORT_SENTENCES])
+ 14      items = simplifier.simplify(source, language, section in InstructionRules.LIST_SECTIONS)
+ 15      if items and numbers_are_preserved(source, items):
+ 16          return SimplifiedSection(section, tuple(items), is_validated=True)
+ 17      return SimplifiedSection(section, (text,), is_validated=False)
+
+У лістингу 7 наведено обробку пропущених прийомів зі сповіщенням опікуна.
+
+Лістинг 7 – Фіксація пропущених прийомів
+  1  def _mark_missed(self, now: datetime) -> int:
+  2      deadline = now - timedelta(minutes=self._rules.missed_after_minutes)
+  3      intakes = self._intakes.lock_unconfirmed(deadline, JobSchedule.BATCH_SIZE)
+  4      for intake in intakes:
+  5          intake.status = IntakeStatus.MISSED
+  6          owner = intake.schedule.cabinet_item.owner
+  7          self._notify(owner, NotificationKind.INTAKE_MISSED, intake)
+  8          profile = self._profile_of(intake)
+  9          caregiver = None if profile is None else _active_caregiver(profile)
+ 10          if profile is not None and caregiver is not None:
+ 11              self._notify(
+ 12                  caregiver,
+ 13                  NotificationKind.CAREGIVER_INTAKE_MISSED,
+ 14                  intake,
+ 15                  patient=profile.display_name,
+ 16              )
+ 17      self._intakes.flush()
+ 18      return len(intakes)
+
+3.8 Фрагменти коду адміністрування
+
+У лістингу 8 наведено виконання фонового завдання з блокуванням і збереженням його стану.
+
+Лістинг 8 – Виконання фонових завдань
+  1  def run_now(self, name: JobName) -> JobState:
+  2      with self._exclusive(name) as acquired:
+  3          if not acquired:
+  4              raise ConflictError("job_already_running")
+  5          return self._execute(name)
+  6  
+  7  @contextmanager
+  8  def _exclusive(self, name: JobName) -> Iterator[bool]:
+  9      key = func.hashtext(name.value)
+ 10      with self._session_factory() as session:
+ 11          lock = select(func.pg_try_advisory_xact_lock(JobSchedule.LOCK_NAMESPACE, key))
+ 12          yield bool(session.scalar(lock))
+ 13  
+ 14  def _execute(self, name: JobName) -> JobState:
+ 15      state = JobState(
+ 16          name=name.value,
+ 17          status=JobStatus.RUNNING,
+ 18          started_at=utc_now(),
+ 19          finished_at=None,
+ 20          processed=0,
+ 21          error=None,
+ 22      )
+ 23      state = self._save(state)
+ 24      try:
+ 25          with self._session_factory.begin() as session:
+ 26              state.processed = self._handlers[name](session, state.started_at)
+ 27          state.status = JobStatus.SUCCEEDED
+ 28      except Exception as error:
+ 29          logger.exception("Job %s failed", name.value)
+ 30          state.status = JobStatus.FAILED
+ 31          state.error = type(error).__name__
+ 32      state.finished_at = utc_now()
+ 33      return self._save(state)
+
+У лістингу 9 наведено створення резервної копії, її перевірку та відновлення бази даних.
+
+Лістинг 9 – Резервне копіювання та відновлення
+  1  def restore(self, admin: User, name: str, ip_address: str | None) -> BackupRead:
+  2      path = self._find(name)
+  3      admin_id = admin.id
+  4      self._session.rollback()
+  5      with _open_archive(path) as archive:
+  6          self._verify(archive)
+  7          safety_copy = self.write_archive()
+  8          self._load(archive)
+  9      self._session.expunge_all()
+ 10      restored_admin = self._session.get(User, admin_id)
+ 11      AuditService(self._session).record(
+ 12          AuditAction.BACKUP_RESTORE,
+ 13          "backup",
+ 14          name,
+ 15          None if restored_admin is None else restored_admin.id,
+ 16          ip_address,
+ 17          {"safety_copy": safety_copy.name},
+ 18      )
+ 19      self._commit()
+ 20      return _describe(path)
+ 21  
+ 22  def write_archive(self) -> Path:
+ 23      self._backup_dir.mkdir(parents=True, exist_ok=True)
+ 24      created_at = utc_now()
+ 25      name = created_at.strftime(
+ 26          f"{BackupRules.FILE_PREFIX}{BackupRules.TIMESTAMP_FORMAT}{BackupRules.FILE_SUFFIX}"
+ 27      )
+ 28      path = self._backup_dir / name
+ 29      draft = path.with_suffix(".partial")
+ 30      try:
+ 31          with (
+ 32              self._snapshot() as connection,
+ 33              zipfile.ZipFile(draft, "w", compression=zipfile.ZIP_DEFLATED) as archive,
+ 34          ):
+ 35              digests = {table.name: _dump_table(connection, archive, table) for table in self._tables}
+ 36              manifest = {
+ 37                  "created_at": created_at.isoformat(),
+ 38                  "schema": _schema_fingerprint(self._tables, self._engine().dialect),
+ 39                  "tables": digests,
+ 40              }
+ 41              archive.writestr(BackupRules.MANIFEST, json.dumps(manifest, indent=2))
+ 42          draft.replace(path)
+ 43      finally:
+ 44          draft.unlink(missing_ok=True)
+ 45      return path
+ 46  
+ 47  def _load(self, archive: zipfile.ZipFile) -> None:
+ 48      try:
+ 49          with self._engine().begin() as connection:
+ 50              connection.execute(
+ 51                  text("SELECT set_config('lock_timeout', :timeout, true)"),
+ 52                  {"timeout": str(BackupRules.LOCK_TIMEOUT_MS)},
+ 53              )
+ 54              preparer = connection.dialect.identifier_preparer
+ 55              names = ", ".join(preparer.format_table(table) for table in self._tables)
+ 56              connection.execute(text(f"TRUNCATE {names} RESTART IDENTITY CASCADE"))
+ 57              for table in self._tables:
+ 58                  _load_table(connection, archive, table)
+ 59              connection.execute(delete(RefreshToken))
+ 60      except OperationalError as error:
+ 61          if isinstance(error.orig, LockNotAvailable):
+ 62              raise ConflictError("restore_busy") from error
+ 63          raise
+
+У лістингу 10 наведено випуск сертифіката сервера або IoT-пристрою.
+
+Лістинг 10 – Випуск сертифіката
+  1  def issue(self, admin: User, data: CertificateIssue, ip_address: str | None) -> IssuedCertificate:
+  2      device = self._get_device(data.device_id) if data.device_id else None
+  3      common_name = device.serial_number if device else data.host_name
+  4      if common_name is None:
+  5          raise DomainValidationError("certificate_subject_required")
+  6      now = utc_now()
+  7      authority = self._get_or_create_authority(now)
+  8      kind = CertificateKind.DEVICE if device else CertificateKind.SERVER
+  9      not_after = min(now + timedelta(days=data.valid_days), authority.not_after)
+ 10      certificate, private_key = _sign_leaf(authority, kind, common_name, now, not_after)
+ 11      if device is not None:
+ 12          self._certificates.revoke_for_device(device.id, now)
+ 13      entity = self._certificates.add(_to_entity(certificate, kind, common_name, device))
+ 14      self._audit.record(
+ 15          AuditAction.CERTIFICATE_ISSUE,
+ 16          "certificate",
+ 17          entity.id,
+ 18          admin.id,
+ 19          ip_address,
+ 20          {"kind": kind.value, "common_name": common_name},
+ 21      )
+ 22      self._commit()
+ 23      return IssuedCertificate(
+ 24          certificate=CertificateRead.model_validate(entity),
+ 25          certificate_pem=entity.certificate_pem,
+ 26          private_key_pem=_private_key_to_pem(private_key),
+ 27          authority_pem=authority.certificate_pem,
+ 28      )
+
+У лістингу 11 наведено імпорт довідника препаратів.
+
+Лістинг 11 – Імпорт довідника
+  1  def import_catalog(
+  2      self,
+  3      admin: User,
+  4      content: bytes,
+  5      file_format: TransferFormat,
+  6      dry_run: bool,
+  7      ip_address: str | None,
+  8  ) -> CatalogImportResult:
+  9      raw_rows = _read_csv(content) if file_format is TransferFormat.CSV else _read_json(content)
+ 10      if len(raw_rows) > TransferRules.MAX_ROWS:
+ 11          raise DomainValidationError("too_many_rows", limit=TransferRules.MAX_ROWS)
+ 12      rows, errors = _validate_rows(raw_rows)
+ 13      if errors:
+ 14          return CatalogImportResult(applied=False, created=0, updated=0, errors=errors)
+ 15      created = sum(self._upsert(row) for row in rows)
+ 16      result = CatalogImportResult(
+ 17          applied=not dry_run, created=created, updated=len(rows) - created, errors=[]
+ 18      )
+ 19      if dry_run:
+ 20          self._session.rollback()
+ 21          return result
+ 22      self._audit.record(
+ 23          AuditAction.CATALOG_IMPORT,
+ 24          "drug",
+ 25          None,
+ 26          admin.id,
+ 27          ip_address,
+ 28          {"created": result.created, "updated": result.updated},
+ 29      )
+ 30      self._commit()
+ 31      return result
+
+3.9 Перевірка роботи
+
+Розроблено автоматизовані тести; разом із тестами лабораторної роботи №2 їх 199, усі завершуються успішно. Модульні тести перевіряють математичні методи на межових значеннях, інтеграційні – роботу через REST API з окремою базою даних PostgreSQL. Основні сценарії наведено в таблиці 4.
+
+Таблиця 4 – Перевірені сценарії
+Сценарій | Очікуваний і отриманий результат
+Три показники 9 °C за межі 8 °C | Відкрито один інцидент рівня «попередження»
+Наступний показник 11 °C, потім 5 °C | Рівень підвищено до критичного, інцидент закрито, відхилення 3 °C
+Повторне надсилання пакета | Прийнято 0 показників, новий інцидент не створено
+MKT для сталої температури 25 °C | 25 °C; для 20 і 30 °C значення вище за середнє арифметичне
+Прийом о 09:00 до та після переходу на літній час | 07:00 і 06:00 UTC відповідно
+Прийом не підтверджено 61 хвилину | Стан «пропущено», сповіщено користувача та опікуна
+Спрощення втратило число | Показано офіційний текст розділу
+Одинадцяте розпізнавання на безкоштовному плані | 403, код plan_limit_exceeded
+Видалення препарату та відновлення копії | Препарат повернуто, старий refresh-токен не діє
+Зміна лише одного ліміту безкоштовного плану | Решта лімітів не змінилася
+Перенесення IoT-модуля в інше місце | Попередні показники залишилися за старим місцем
+Препарат позначено як використаний | Розклад зупинено, майбутні прийоми вилучено
+Видалення IoT-модуля | Його сертифікат відкликано
+Відновлення пошкодженої копії | 422, дані не змінено
+Імпорт файлу з помилкою в одному рядку | Жоден рядок не імпортовано, вказано номер рядка
+Відкликання сертифіката | Сертифікат є в підписаному списку відкликаних
+Функції адміністрування від імені користувача | 403 для всіх перевірених маршрутів
+
+Додатково роботу перевірено на запущеному сервері з демонстраційними даними. Розпізнавання тексту перевірено в Docker-образі з Tesseract на створеному програмно зображенні з нахиленим написом: назву, дозування, форму та виробника прочитано правильно. На фотографіях реальних упаковок точність розпізнавання не вимірювалася.
+Поточні обмеження: сповіщення зберігаються в системі та доступні через API, але не надсилаються електронною поштою чи push-повідомленнями; фотографії не входять до резервної копії; закритий ключ центру сертифікації зберігається в базі даних і потрапляє до резервної копії, тому доступ до копій слід обмежувати. Перевірку сертифіката IoT-модуля під час з'єднання буде реалізовано разом із клієнтом модуля.
+
+4 ВИСНОВКИ
+
+У лабораторній роботі розроблено бізнес-логіку серверної частини LikoLens: розпізнавання препарату за зваженою оцінкою схожості, спрощення інструкцій із перевіркою чисел, персональні попередження, контроль прийому, обчислення спільних умов зберігання, ведення інцидентів і розрахунок середньої кінетичної температури.
+Розроблено функції адміністрування: керування налаштуваннями, експорт та імпорт довідника, резервне копіювання та відновлення, керування сертифікатами, фонові завдання та статистику. Створено UML-діаграми діяльності та взаємодії.
+Відокремлення математичних методів від бази даних дало змогу перевірити їх модульними тестами. Усі 199 тестів завершуються успішно.
+
+ДОДАТОК А
+Відеозапис
+
+Відеозапис презентації результатів лабораторної роботи: [посилання на відео буде додано після завантаження на YouTube]
+Хронологічний опис відеозапису:
+00:00 – Вступ: тема та мета лабораторної роботи
+00:30 – Структура проєкту: domain, services, integrations, worker
+01:20 – Розпізнавання препарату за фотографією та підтвердження
+02:20 – Спрощена інструкція та персональні попередження
+03:10 – Розклад прийому, відкладення, залишок і дотримання розкладу
+04:10 – Телеметрія: відкриття та закриття інциденту, сповіщення
+05:20 – Оцінка ризику зберігання та середня кінетична температура
+06:00 – Адміністрування: налаштування та ліміти тарифного плану
+06:40 – Експорт та імпорт довідника препаратів
+07:20 – Резервне копіювання та відновлення бази даних
+08:10 – Сертифікати, фонові завдання, статистика та журнал аудиту
+09:00 – Запуск автоматизованих тестів і висновки
+
+ДОДАТОК Б
+Програмний код
+
+Повний програмний код серверної частини розміщується в GitHub-репозиторії: https://github.com/NureYaroshenkoRostyslav/arkpz-pzpi-24-5-yaroshenko-rostyslav/tree/main/Task3. Нижче наведено основні файли.
+
+Лістинг 12 – Порівняння препаратів (app/domain/matching.py)
+  1  import re
+  2  import unicodedata
+  3  import uuid
+  4  from collections.abc import Iterable, Sequence
+  5  from dataclasses import dataclass
+  6  
+  7  from app.core.constants import RecognitionRules
+  8  from app.core.enums import RecognitionStatus
+  9  
+ 10  _TRANSLITERATION = str.maketrans(
+ 11      {
+ 12          "а": "a", "б": "b", "в": "v", "г": "h", "ґ": "g", "д": "d", "е": "e", "є": "ie", "ж": "zh",
+ 13          "з": "z", "и": "y", "і": "i", "ї": "i", "й": "i", "к": "k", "л": "l", "м": "m", "н": "n",
+ 14          "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u", "ф": "f", "х": "h", "ц": "c",
+ 15          "ч": "ch", "ш": "sh", "щ": "shch", "ь": "", "ю": "iu", "я": "ia", "ы": "y", "э": "e",
+ 16          "ё": "e", "ъ": "", "'": "", "’": "", "ʼ": "",
+ 17      }
+ 18  )  # fmt: skip
+ 19  _NOT_ALPHANUMERIC = re.compile(r"[^a-z0-9]+")
+ 20  _UNITS = {
+ 21      "мкг": ("mg", 0.001),
+ 22      "mcg": ("mg", 0.001),
+ 23      "мг": ("mg", 1.0),
+ 24      "mg": ("mg", 1.0),
+ 25      "г": ("mg", 1000.0),
+ 26      "g": ("mg", 1000.0),
+ 27      "мл": ("ml", 1.0),
+ 28      "ml": ("ml", 1.0),
+ 29      "од": ("iu", 1.0),
+ 30      "мо": ("iu", 1.0),
+ 31      "iu": ("iu", 1.0),
+ 32      "%": ("%", 1.0),
+ 33  }
+ 34  _QUANTITY = re.compile(
+ 35      r"(\d+(?:[.,]\d+)?)\s*(" + "|".join(sorted(_UNITS, key=len, reverse=True)) + r")(?![a-zа-яіїєґ])"
+ 36  )
+ 37  _NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
+ 38  _EAN13_LENGTH = 13
+ 39  
+ 40  
+ 41  @dataclass(frozen=True, slots=True)
+ 42  class DrugReference:
+ 43      drug_id: uuid.UUID
+ 44      names: tuple[str, ...]
+ 45      dosage_form: str
+ 46      strength: str | None = None
+ 47      manufacturer: str | None = None
+ 48  
+ 49  
+ 50  @dataclass(frozen=True, slots=True)
+ 51  class MatchScore:
+ 52      drug_id: uuid.UUID
+ 53      name: float
+ 54      strength: float | None
+ 55      form: float
+ 56      manufacturer: float | None
+ 57      total: float
+ 58  
+ 59  
+ 60  def is_valid_ean13(code: str) -> bool:
+ 61      if len(code) != _EAN13_LENGTH or not code.isdigit():
+ 62          return False
+ 63      weighted = sum(int(digit) * (3 if index % 2 else 1) for index, digit in enumerate(code))
+ 64      return weighted % 10 == 0
+ 65  
+ 66  
+ 67  def normalize(text: str) -> str:
+ 68      lowered = unicodedata.normalize("NFC", text).lower().translate(_TRANSLITERATION)
+ 69      return _NOT_ALPHANUMERIC.sub(" ", lowered).strip()
+ 70  
+ 71  
+ 72  def trigrams(text: str) -> frozenset[str]:
+ 73      return frozenset(
+ 74          padded[index : index + 3]
+ 75          for padded in (f"  {word} " for word in text.split())
+ 76          for index in range(len(padded) - 2)
+ 77      )
+ 78  
+ 79  
+ 80  def trigram_similarity(left: str, right: str) -> float:
+ 81      left_set, right_set = trigrams(left), trigrams(right)
+ 82      union = len(left_set | right_set)
+ 83      return len(left_set & right_set) / union if union else 0.0
+ 84  
+ 85  
+ 86  def best_window_similarity(needle: str, haystack: str) -> float:
+ 87      target, words = normalize(needle), normalize(haystack).split()
+ 88      if not target or not words:
+ 89          return 0.0
+ 90      size = len(target.split())
+ 91      tolerance = RecognitionRules.WINDOW_TOLERANCE
+ 92      best = 0.0
+ 93      for length in range(max(1, size - tolerance), size + tolerance + 1):
+ 94          for start in range(max(1, len(words) - length + 1)):
+ 95              best = max(best, trigram_similarity(target, " ".join(words[start : start + length])))
+ 96      return best
+ 97  
+ 98  
+ 99  def _quantities(text: str) -> frozenset[tuple[float, str]]:
+100      found = set()
+101      for value, unit in _QUANTITY.findall(text.lower()):
+102          canonical, factor = _UNITS[unit]
+103          found.add((round(float(value.replace(",", ".")) * factor, 6), canonical))
+104      return frozenset(found)
+105  
+106  
+107  def _numbers(text: str) -> frozenset[float]:
+108      return frozenset(float(value.replace(",", ".")) for value in _NUMBER.findall(text))
+109  
+110  
+111  def strength_similarity(strength: str, text: str) -> float:
+112      expected = _quantities(strength)
+113      if expected:
+114          found_share = len(expected & _quantities(text)) / len(expected)
+115          if found_share:
+116              return found_share
+117      numbers = _numbers(strength)
+118      if numbers and numbers <= _numbers(text):
+119          return RecognitionRules.UNIT_MISMATCH_SCORE
+120      return 0.0
+121  
+122  
+123  def score_drug(reference: DrugReference, text: str) -> MatchScore:
+124      name = max((best_window_similarity(candidate, text) for candidate in reference.names), default=0.0)
+125      form = best_window_similarity(reference.dosage_form, text)
+126      strength = strength_similarity(reference.strength, text) if reference.strength else None
+127      manufacturer = best_window_similarity(reference.manufacturer, text) if reference.manufacturer else None
+128      weighted = [
+129          (RecognitionRules.NAME_WEIGHT, name),
+130          (RecognitionRules.STRENGTH_WEIGHT, strength),
+131          (RecognitionRules.FORM_WEIGHT, form),
+132          (RecognitionRules.MANUFACTURER_WEIGHT, manufacturer),
+133      ]
+134      known = [(weight, score) for weight, score in weighted if score is not None]
+135      total = sum(weight * score for weight, score in known) / sum(weight for weight, _ in known)
+136      return MatchScore(reference.drug_id, name, strength, form, manufacturer, total)
+137  
+138  
+139  def rank_drugs(references: Iterable[DrugReference], text: str) -> list[MatchScore]:
+140      scores = (score_drug(reference, text) for reference in references)
+141      relevant = [score for score in scores if score.total >= RecognitionRules.CANDIDATE_SCORE]
+142      relevant.sort(key=lambda score: score.total, reverse=True)
+143      return relevant[: RecognitionRules.MAX_CANDIDATES]
+144  
+145  
+146  def classify(ranked: Sequence[MatchScore]) -> RecognitionStatus:
+147      if not ranked:
+148          return RecognitionStatus.FAILED
+149      best = ranked[0]
+150      is_unique = len(ranked) == 1 or ranked[1].total < best.total
+151      if best.total >= RecognitionRules.CONFIDENT_SCORE and is_unique:
+152          return RecognitionStatus.DONE
+153      return RecognitionStatus.AMBIGUOUS
+
+Лістинг 13 – Сервіс інцидентів (app/services/incidents.py)
+  1  import uuid
+  2  from datetime import datetime
+  3  from decimal import Decimal
+  4  
+  5  from sqlalchemy.orm import Session
+  6  
+  7  from app.core.constants import MonitoringRules
+  8  from app.core.enums import AlertParameter, AlertSeverity, AlertStatus, NotificationKind
+  9  from app.core.i18n import translate
+ 10  from app.core.localization import format_moment, format_temperature_delta
+ 11  from app.domain.incidents import AllowedRange, Episode, classify_severity, detect_episodes
+ 12  from app.domain.storage import StorageConditions
+ 13  from app.models import Alert, Device, StorageLocation, User
+ 14  from app.repositories.cabinet import StorageLocationRepository
+ 15  from app.repositories.devices import AlertRepository, TelemetryRepository
+ 16  from app.schemas.settings import MonitoringSettings
+ 17  from app.services.notifications import NotificationPublisher
+ 18  
+ 19  
+ 20  class IncidentService:
+ 21      def __init__(self, session: Session, rules: MonitoringSettings, publisher: NotificationPublisher) -> None:
+ 22          self._alerts = AlertRepository(session)
+ 23          self._telemetry = TelemetryRepository(session)
+ 24          self._locations = StorageLocationRepository(session)
+ 25          self._rules = rules
+ 26          self._publisher = publisher
+ 27  
+ 28      def process(
+ 29          self, device: Device, location: StorageLocation, conditions: StorageConditions, since: datetime
+ 30      ) -> None:
+ 31          self._locations.lock(location)
+ 32          for parameter, allowed in self._allowed_ranges(conditions).items():
+ 33              self._process_parameter(device, location, parameter, allowed, since)
+ 34  
+ 35      def _allowed_ranges(self, conditions: StorageConditions) -> dict[AlertParameter, AllowedRange]:
+ 36          humidity = conditions.humidity_max
+ 37          light_limit = Decimal(self._rules.light_limit_lux) if conditions.protect_from_light else None
+ 38          return {
+ 39              AlertParameter.TEMPERATURE: AllowedRange(conditions.temp_min, conditions.temp_max),
+ 40              AlertParameter.HUMIDITY: AllowedRange(high=None if humidity is None else Decimal(humidity)),
+ 41              AlertParameter.LIGHT: AllowedRange(high=light_limit),
+ 42          }
+ 43  
+ 44      def _process_parameter(
+ 45          self,
+ 46          device: Device,
+ 47          location: StorageLocation,
+ 48          parameter: AlertParameter,
+ 49          allowed: AllowedRange,
+ 50          since: datetime,
+ 51      ) -> None:
+ 52          if self._is_reported_by_other_device(device.id, location.id, parameter):
+ 53              return
+ 54          samples = self._telemetry.samples_since(
+ 55              device.id,
+ 56              parameter,
+ 57              since,
+ 58              lookback=MonitoringRules.CONSECUTIVE_READINGS - 1,
+ 59              not_before=device.location_since,
+ 60          )
+ 61          if not samples:
+ 62              return
+ 63          window_start = samples[0].measured_at
+ 64          known = list(self._alerts.list_overlapping(location.id, device.id, parameter, window_start))
+ 65          ongoing_since = next((alert.started_at for alert in known if alert.started_at <= window_start), None)
+ 66          for episode in detect_episodes(samples, allowed, ongoing_since):
+ 67              alert = _take_matching(known, episode)
+ 68              if alert is None:
+ 69                  self._open(device, location, parameter, allowed, episode)
+ 70              else:
+ 71                  self._update(device, location, alert, allowed, episode)
+ 72          for stale in known:
+ 73              if stale.status is AlertStatus.ACTIVE:
+ 74                  self._close(device, location, stale, samples[-1].measured_at)
+ 75  
+ 76      def _is_reported_by_other_device(
+ 77          self, device_id: uuid.UUID, location_id: uuid.UUID, parameter: AlertParameter
+ 78      ) -> bool:
+ 79          active = self._alerts.get_active(location_id, parameter)
+ 80          return active is not None and active.device_id not in {None, device_id}
+ 81  
+ 82      def _open(
+ 83          self,
+ 84          device: Device,
+ 85          location: StorageLocation,
+ 86          parameter: AlertParameter,
+ 87          allowed: AllowedRange,
+ 88          episode: Episode,
+ 89      ) -> None:
+ 90          is_active = episode.ended_at is None
+ 91          alert = Alert(
+ 92              location_id=location.id,
+ 93              device_id=device.id,
+ 94              parameter=parameter,
+ 95              severity=classify_severity(parameter, allowed, episode),
+ 96              status=AlertStatus.ACTIVE if is_active else AlertStatus.CLOSED,
+ 97              started_at=episode.started_at,
+ 98              ended_at=episode.ended_at,
+ 99              max_deviation=episode.max_deviation,
+100          )
+101          alert.message = _describe(device.owner, alert)
+102          self._alerts.add(alert)
+103          kind = NotificationKind.INCIDENT_OPENED if is_active else NotificationKind.INCIDENT_CLOSED
+104          self._notify(device, location, alert, kind)
+105  
+106      def _update(
+107          self,
+108          device: Device,
+109          location: StorageLocation,
+110          alert: Alert,
+111          allowed: AllowedRange,
+112          episode: Episode,
+113      ) -> None:
+114          was_active, previous_severity = alert.status is AlertStatus.ACTIVE, alert.severity
+115          alert.device_id = device.id
+116          alert.started_at = min(alert.started_at, episode.started_at)
+117          alert.max_deviation = max(alert.max_deviation or Decimal(0), episode.max_deviation)
+118          if classify_severity(alert.parameter, allowed, episode) is AlertSeverity.CRITICAL:
+119              alert.severity = AlertSeverity.CRITICAL
+120          alert.message = _describe(device.owner, alert)
+121          if episode.ended_at is None:
+122              if alert.severity is not previous_severity:
+123                  self._notify(device, location, alert, NotificationKind.INCIDENT_OPENED)
+124          elif was_active:
+125              self._close(device, location, alert, episode.ended_at)
+126          else:
+127              alert.ended_at = episode.ended_at
+128          self._alerts.flush()
+129  
+130      def _close(self, device: Device, location: StorageLocation, alert: Alert, moment: datetime) -> None:
+131          alert.status = AlertStatus.CLOSED
+132          alert.ended_at = max(alert.started_at, moment)
+133          self._alerts.flush()
+134          self._notify(device, location, alert, NotificationKind.INCIDENT_CLOSED)
+135  
+136      def _notify(
+137          self, device: Device, location: StorageLocation, alert: Alert, kind: NotificationKind
+138      ) -> None:
+139          owner = device.owner
+140          ended_at = alert.ended_at or alert.started_at
+141          self._publisher.publish(
+142              owner,
+143              kind,
+144              f"{alert.id}:{alert.severity.value}",
+145              location=location.name,
+146              severity=translate(f"severity_{alert.severity.value}", locale=owner.locale),
+147              description=alert.message,
+148              started=format_moment(alert.started_at, owner.timezone),
+149              minutes=round((ended_at - alert.started_at).total_seconds() / 60),
+150          )
+151  
+152  
+153  def _describe(owner: User, alert: Alert) -> str:
+154      deviation = alert.max_deviation or Decimal(0)
+155      formatted = {
+156          AlertParameter.TEMPERATURE: format_temperature_delta(deviation, owner.unit_system),
+157          AlertParameter.HUMIDITY: f"{deviation:.1f} %",
+158          AlertParameter.LIGHT: f"{deviation:.0f} lx",
+159      }[alert.parameter]
+160      return translate(f"incident_{alert.parameter.value}", {"deviation": formatted}, owner.locale)
+161  
+162  
+163  def _take_matching(alerts: list[Alert], episode: Episode) -> Alert | None:
+164      episode_end = episode.ended_at or episode.last_seen_at
+165      for alert in alerts:
+166          if alert.started_at <= episode_end and (
+167              alert.ended_at is None or alert.ended_at >= episode.started_at
+168          ):
+169              alerts.remove(alert)
+170              return alert
+171      return None
+
+Лістинг 14 – Сервіс моніторингу зберігання (app/services/storage.py)
+  1  import uuid
+  2  from collections.abc import Sequence
+  3  from datetime import datetime, timedelta
+  4  from decimal import Decimal
+  5  
+  6  from sqlalchemy.orm import Session
+  7  
+  8  from app.core.clock import utc_now
+  9  from app.core.constants import KineticModel, MonitoringRules
+ 10  from app.core.enums import ConnectionStatus, DeviceStatus, NotificationKind, StorageRisk
+ 11  from app.core.exceptions import NotFoundError
+ 12  from app.core.i18n import translate
+ 13  from app.core.localization import format_temperature
+ 14  from app.domain.kinetics import TemperaturePoint, mean_kinetic_temperature, time_above
+ 15  from app.domain.storage import (
+ 16      StorageConditions,
+ 17      StorageConflict,
+ 18      StorageRequirement,
+ 19      intersect_requirements,
+ 20  )
+ 21  from app.models import CabinetItem, Device, StorageLocation, User
+ 22  from app.repositories.cabinet import CabinetItemRepository, StorageLocationRepository
+ 23  from app.repositories.devices import DeviceRepository, TelemetryRepository
+ 24  from app.schemas.cabinet import LocationRead
+ 25  from app.schemas.drugs import DrugSummary
+ 26  from app.schemas.settings import MonitoringSettings
+ 27  from app.schemas.storage import (
+ 28      ItemRiskRead,
+ 29      LocationRiskRead,
+ 30      LocationStateRead,
+ 31      StorageConditionsRead,
+ 32      StorageConflictRead,
+ 33  )
+ 34  from app.services.notifications import NotificationPublisher
+ 35  
+ 36  _HARMFUL_RISKS = frozenset({StorageRisk.REDUCED_EFFICACY, StorageRisk.EXPOSURE_EXHAUSTED})
+ 37  
+ 38  
+ 39  def offline_after(device: Device, rules: MonitoringSettings) -> timedelta:
+ 40      return max(
+ 41          timedelta(minutes=rules.offline_after_minutes),
+ 42          timedelta(seconds=device.measure_interval_s * MonitoringRules.OFFLINE_MISSED_INTERVALS),
+ 43      )
+ 44  
+ 45  
+ 46  def connection_status(device: Device, rules: MonitoringSettings, now: datetime) -> ConnectionStatus:
+ 47      is_online = (
+ 48          device.status is DeviceStatus.ACTIVE
+ 49          and device.last_seen_at is not None
+ 50          and now - device.last_seen_at <= offline_after(device, rules)
+ 51      )
+ 52      return ConnectionStatus.ONLINE if is_online else ConnectionStatus.OFFLINE
+ 53  
+ 54  
+ 55  class StorageMonitoringService:
+ 56      def __init__(self, session: Session, rules: MonitoringSettings, publisher: NotificationPublisher) -> None:
+ 57          self._locations = StorageLocationRepository(session)
+ 58          self._items = CabinetItemRepository(session)
+ 59          self._devices = DeviceRepository(session)
+ 60          self._telemetry = TelemetryRepository(session)
+ 61          self._rules = rules
+ 62          self._publisher = publisher
+ 63  
+ 64      def conditions_for(self, location_id: uuid.UUID) -> StorageConditions:
+ 65          return intersect_requirements(
+ 66              [
+ 67                  StorageRequirement(
+ 68                      drug_name=item.drug.trade_name,
+ 69                      temp_min=item.drug.storage_temp_min,
+ 70                      temp_max=item.drug.storage_temp_max,
+ 71                      humidity_max=item.drug.storage_humidity_max,
+ 72                      protect_from_light=item.drug.protect_from_light,
+ 73                  )
+ 74                  for item in self._items.list_active_in_location(location_id)
+ 75              ]
+ 76          )
+ 77  
+ 78      def describe_location(self, owner: User, location_id: uuid.UUID) -> LocationStateRead:
+ 79          location = self._get_location(owner, location_id)
+ 80          conditions = self.conditions_for(location.id)
+ 81          devices = self._devices.list_for_location(location.id)
+ 82          now = utc_now()
+ 83          statuses = {connection_status(device, self._rules, now) for device in devices}
+ 84          latest = self._telemetry.latest_for_location(location.id)
+ 85          is_online = ConnectionStatus.ONLINE in statuses
+ 86          return LocationStateRead(
+ 87              location=LocationRead.model_validate(location),
+ 88              connection=ConnectionStatus.ONLINE if is_online else ConnectionStatus.OFFLINE,
+ 89              conditions=StorageConditionsRead(
+ 90                  temperature_min_c=conditions.temp_min,
+ 91                  temperature_max_c=conditions.temp_max,
+ 92                  humidity_max=conditions.humidity_max,
+ 93                  protect_from_light=conditions.protect_from_light,
+ 94              ),
+ 95              conflicts=[_describe_conflict(conflict) for conflict in conditions.conflicts],
+ 96              temperature_c=latest.temperature_c if latest else None,
+ 97              humidity=latest.humidity if latest else None,
+ 98              measured_at=latest.measured_at if latest else None,
+ 99          )
+100  
+101      def assess_location(self, owner: User, location_id: uuid.UUID) -> LocationRiskRead:
+102          location = self._get_location(owner, location_id)
+103          now = utc_now()
+104          return LocationRiskRead(
+105              location=LocationRead.model_validate(location),
+106              assessed_at=now,
+107              items=[risk for _, risk in self._assess_items(location.id, now)],
+108          )
+109  
+110      def notify_risks(self, now: datetime) -> int:
+111          return sum(
+112              self._notify_risk(item, risk, now)
+113              for location_id in self._devices.list_monitored_location_ids()
+114              for item, risk in self._assess_items(location_id, now)
+115              if risk.risk in _HARMFUL_RISKS
+116          )
+117  
+118      def _notify_risk(self, item: CabinetItem, risk: ItemRiskRead, now: datetime) -> bool:
+119          owner = item.owner
+120          period = now.toordinal() // KineticModel.RISK_REMINDER_DAYS
+121          mkt = max(value for value in (risk.mkt_24h_c, risk.mkt_30d_c) if value is not None)
+122          return self._publisher.publish(
+123              owner,
+124              NotificationKind.STORAGE_RISK,
+125              f"{item.id}:{risk.risk.value}:{period}",
+126              drug=item.drug.trade_name,
+127              mkt=format_temperature(mkt, owner.unit_system),
+128              advice=translate(f"storage_risk_{risk.risk.value}", locale=owner.locale),
+129          )
+130  
+131      def _assess_items(self, location_id: uuid.UUID, now: datetime) -> list[tuple[CabinetItem, ItemRiskRead]]:
+132          items = self._items.list_active_in_location(location_id)
+133          since = now - KineticModel.LONG_WINDOW
+134          return [
+135              (item, _assess_item(item, self._telemetry.item_exposure(item.id, since, now), now))
+136              for item in items
+137          ]
+138  
+139      def _get_location(self, owner: User, location_id: uuid.UUID) -> StorageLocation:
+140          location = self._locations.get_owned(location_id, owner.id)
+141          if location is None:
+142              raise NotFoundError("storage_location")
+143          return location
+144  
+145  
+146  def _describe_conflict(conflict: StorageConflict) -> StorageConflictRead:
+147      return StorageConflictRead(
+148          warmer_drug=conflict.warmer_drug,
+149          colder_drug=conflict.colder_drug,
+150          required_min_c=conflict.required_min,
+151          allowed_max_c=conflict.allowed_max,
+152          recommendation=translate(
+153              "storage_conflict", {"first": conflict.warmer_drug, "second": conflict.colder_drug}
+154          ),
+155      )
+156  
+157  
+158  def _assess_item(item: CabinetItem, exposure: Sequence[TemperaturePoint], now: datetime) -> ItemRiskRead:
+159      last_day = [point for point in exposure if point.measured_at >= now - KineticModel.SHORT_WINDOW]
+160      mkt_24h, mkt_30d = _rounded_mkt(last_day), _rounded_mkt(exposure)
+161      limit = item.drug.storage_temp_max
+162      warm_hours = None if limit is None or not exposure else _hours(time_above(exposure, float(limit)))
+163      risk = _classify_risk(limit, (mkt_24h, mkt_30d), warm_hours, item.drug.room_temp_hours_max)
+164      return ItemRiskRead(
+165          cabinet_item_id=item.id,
+166          drug=DrugSummary.model_validate(item.drug),
+167          temperature_max_c=limit,
+168          mkt_24h_c=mkt_24h,
+169          mkt_30d_c=mkt_30d,
+170          hours_above_limit=warm_hours,
+171          hours_above_limit_allowed=item.drug.room_temp_hours_max,
+172          risk=risk,
+173          recommendation=translate(f"storage_risk_{risk.value}"),
+174      )
+175  
+176  
+177  def _classify_risk(
+178      limit: Decimal | None,
+179      temperatures: Sequence[Decimal | None],
+180      warm_hours: Decimal | None,
+181      allowed_hours: int | None,
+182  ) -> StorageRisk:
+183      known = [value for value in temperatures if value is not None]
+184      if limit is None or not known:
+185          return StorageRisk.NO_DATA
+186      if allowed_hours is not None and warm_hours is not None and warm_hours >= allowed_hours:
+187          return StorageRisk.EXPOSURE_EXHAUSTED
+188      if max(known) > limit:
+189          return StorageRisk.REDUCED_EFFICACY
+190      return StorageRisk.SAFE
+191  
+192  
+193  def _rounded_mkt(points: Sequence[TemperaturePoint]) -> Decimal | None:
+194      value = mean_kinetic_temperature([point.celsius for point in points])
+195      return None if value is None else Decimal(value).quantize(KineticModel.TEMPERATURE_STEP)
+196  
+197  
+198  def _hours(duration: timedelta) -> Decimal:
+199      return Decimal(duration / timedelta(hours=1)).quantize(KineticModel.HOURS_STEP)
+
+Лістинг 15 – Маршрути адміністрування (app/api/v1/admin.py)
+  1  import uuid
+  2  from typing import Annotated
+  3  
+  4  from fastapi import APIRouter, File, Query, Response, UploadFile, status
+  5  
+  6  from app.api.deps import (
+  7      AdminUser,
+  8      AuditServiceDep,
+  9      BackupServiceDep,
+ 10      CatalogTransferServiceDep,
+ 11      CertificateServiceDep,
+ 12      ClientIP,
+ 13      JobRunnerDep,
+ 14      PageDep,
+ 15      SettingsDep,
+ 16      StatisticsServiceDep,
+ 17      SystemSettingServiceDep,
+ 18  )
+ 19  from app.api.pagination import to_page
+ 20  from app.core.constants import AuditAction, Uploads
+ 21  from app.core.enums import CertificateKind, JobName, TransferFormat
+ 22  from app.core.exceptions import PayloadTooLargeError
+ 23  from app.schemas.admin import (
+ 24      BackupRead,
+ 25      CatalogImportResult,
+ 26      CertificateIssue,
+ 27      CertificateRead,
+ 28      IssuedCertificate,
+ 29      JobStateRead,
+ 30      SystemStatistics,
+ 31  )
+ 32  from app.schemas.common import Page
+ 33  from app.schemas.settings import SystemConfig
+ 34  from app.schemas.users import AuditLogRead
+ 35  
+ 36  router = APIRouter(prefix="/admin", tags=["admin"])
+ 37  
+ 38  _MEDIA_TYPES = {TransferFormat.JSON: "application/json", TransferFormat.CSV: "text/csv; charset=utf-8"}
+ 39  _PEM_MEDIA_TYPE = "application/x-pem-file"
+ 40  
+ 41  
+ 42  @router.get("/audit-logs", response_model=Page[AuditLogRead])
+ 43  def list_audit_logs(
+ 44      _: AdminUser,
+ 45      service: AuditServiceDep,
+ 46      page: PageDep,
+ 47      user_id: uuid.UUID | None = None,
+ 48      action: str | None = None,
+ 49  ) -> object:
+ 50      return to_page(service.search(user_id, action, page.limit, page.offset), page, AuditLogRead)
+ 51  
+ 52  
+ 53  @router.get("/statistics", response_model=SystemStatistics)
+ 54  def get_statistics(_: AdminUser, service: StatisticsServiceDep) -> SystemStatistics:
+ 55      return service.collect()
+ 56  
+ 57  
+ 58  @router.get("/settings", response_model=SystemConfig)
+ 59  def get_settings(_: AdminUser, service: SystemSettingServiceDep) -> SystemConfig:
+ 60      return service.get()
+ 61  
+ 62  
+ 63  @router.put("/settings", response_model=SystemConfig)
+ 64  def update_settings(
+ 65      config: SystemConfig, admin: AdminUser, service: SystemSettingServiceDep, ip: ClientIP
+ 66  ) -> SystemConfig:
+ 67      return service.update(admin, config, ip)
+ 68  
+ 69  
+ 70  @router.get("/catalog/export", response_class=Response)
+ 71  def export_catalog(
+ 72      admin: AdminUser,
+ 73      service: CatalogTransferServiceDep,
+ 74      ip: ClientIP,
+ 75      file_format: Annotated[TransferFormat, Query(alias="format")] = TransferFormat.JSON,
+ 76  ) -> Response:
+ 77      return Response(
+ 78          content=service.export(admin, file_format, ip),
+ 79          media_type=_MEDIA_TYPES[file_format],
+ 80          headers={"Content-Disposition": f'attachment; filename="catalog.{file_format.value}"'},
+ 81      )
+ 82  
+ 83  
+ 84  @router.post("/catalog/import", response_model=CatalogImportResult)
+ 85  def import_catalog(
+ 86      admin: AdminUser,
+ 87      service: CatalogTransferServiceDep,
+ 88      settings: SettingsDep,
+ 89      ip: ClientIP,
+ 90      file: Annotated[UploadFile, File()],
+ 91      file_format: Annotated[TransferFormat, Query(alias="format")] = TransferFormat.JSON,
+ 92      dry_run: bool = False,
+ 93  ) -> CatalogImportResult:
+ 94      max_bytes = settings.max_upload_mb * Uploads.BYTES_IN_MB
+ 95      content = file.file.read(max_bytes + 1)
+ 96      if len(content) > max_bytes:
+ 97          raise PayloadTooLargeError("file_too_large", limit=settings.max_upload_mb)
+ 98      return service.import_catalog(admin, content, file_format, dry_run, ip)
+ 99  
+100  
+101  @router.get("/backups", response_model=list[BackupRead])
+102  def list_backups(_: AdminUser, service: BackupServiceDep) -> list[BackupRead]:
+103      return service.list_backups()
+104  
+105  
+106  @router.post("/backups", response_model=BackupRead, status_code=status.HTTP_201_CREATED)
+107  def create_backup(admin: AdminUser, service: BackupServiceDep, ip: ClientIP) -> BackupRead:
+108      return service.create(admin, ip)
+109  
+110  
+111  @router.post("/backups/{name}/restore", response_model=BackupRead)
+112  def restore_backup(name: str, admin: AdminUser, service: BackupServiceDep, ip: ClientIP) -> BackupRead:
+113      return service.restore(admin, name, ip)
+114  
+115  
+116  @router.delete("/backups/{name}", status_code=status.HTTP_204_NO_CONTENT)
+117  def delete_backup(name: str, admin: AdminUser, service: BackupServiceDep, ip: ClientIP) -> None:
+118      service.delete(admin, name, ip)
+119  
+120  
+121  @router.get("/certificates", response_model=Page[CertificateRead])
+122  def list_certificates(
+123      _: AdminUser,
+124      service: CertificateServiceDep,
+125      page: PageDep,
+126      kind: CertificateKind | None = None,
+127      active_only: bool = False,
+128  ) -> object:
+129      return to_page(service.search(kind, active_only, page.limit, page.offset), page, CertificateRead)
+130  
+131  
+132  @router.post("/certificates", response_model=IssuedCertificate, status_code=status.HTTP_201_CREATED)
+133  def issue_certificate(
+134      data: CertificateIssue, admin: AdminUser, service: CertificateServiceDep, ip: ClientIP
+135  ) -> IssuedCertificate:
+136      return service.issue(admin, data, ip)
+137  
+138  
+139  @router.get("/certificates/revocation-list", response_class=Response)
+140  def get_revocation_list(_: AdminUser, service: CertificateServiceDep) -> Response:
+141      return Response(content=service.revocation_list(), media_type=_PEM_MEDIA_TYPE)
+142  
+143  
+144  @router.post("/certificates/{certificate_id}/revoke", response_model=CertificateRead)
+145  def revoke_certificate(
+146      certificate_id: uuid.UUID, admin: AdminUser, service: CertificateServiceDep, ip: ClientIP
+147  ) -> object:
+148      return service.revoke(admin, certificate_id, ip)
+149  
+150  
+151  @router.get("/jobs", response_model=list[JobStateRead])
+152  def list_jobs(_: AdminUser, runner: JobRunnerDep) -> object:
+153      return runner.list_states()
+154  
+155  
+156  @router.post("/jobs/{name}/run", response_model=JobStateRead)
+157  def run_job(
+158      name: JobName, admin: AdminUser, runner: JobRunnerDep, audit: AuditServiceDep, ip: ClientIP
+159  ) -> object:
+160      audit.record_now(AuditAction.JOB_RUN, "job", name.value, admin.id, ip)
+161      return runner.run_now(name)
