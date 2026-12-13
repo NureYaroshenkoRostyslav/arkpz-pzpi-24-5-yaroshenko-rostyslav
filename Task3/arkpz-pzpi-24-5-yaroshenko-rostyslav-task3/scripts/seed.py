@@ -26,12 +26,15 @@ from app.models import (
     Drug,
     HealthProfile,
     Instruction,
+    ItemPlacement,
     Manufacturer,
     StorageLocation,
     Telemetry,
     User,
 )
 from app.schemas.cabinet import ScheduleCreate
+from app.services.notifications import NotificationPublisher
+from app.services.quotas import QuotaService
 from app.services.schedules import ScheduleService
 
 SEED_DATA_PATH = Path(__file__).with_name("seed_data.json")
@@ -103,6 +106,7 @@ class Seeder:
                     interactions=text["interactions"],
                     storage=text["storage"],
                     contraindication_tags=text["tags"],
+                    dosage_rules=text.get("dosage_rules", []),
                 )
             )
             self._session.add(drug)
@@ -149,7 +153,12 @@ class Seeder:
         locations: dict[str, StorageLocation],
     ) -> None:
         today = date.today()
-        schedules = ScheduleService(self._session, get_settings())
+        schedules = ScheduleService(
+            self._session,
+            get_settings(),
+            QuotaService(self._session),
+            NotificationPublisher(self._session),
+        )
         for raw in raw_items:
             profile = profiles.get(raw.get("profile", ""))
             item = CabinetItem(
@@ -160,7 +169,9 @@ class Seeder:
                 quantity=Decimal(raw["quantity"]),
                 unit=raw["unit"],
                 expiry_date=today + timedelta(days=raw["expiry_days"]),
+                created_at=utc_now() - timedelta(days=raw.get("stored_days", 0)),
             )
+            item.placements = [ItemPlacement(location_id=item.location_id, started_at=item.created_at)]
             self._session.add(item)
             self._session.commit()
             plan = raw.get("schedule")
@@ -205,6 +216,7 @@ class Seeder:
         return [
             Telemetry(
                 device_id=device.id,
+                location_id=device.location_id,
                 measured_at=start + step * index,
                 temperature_c=Decimal(
                     str(
