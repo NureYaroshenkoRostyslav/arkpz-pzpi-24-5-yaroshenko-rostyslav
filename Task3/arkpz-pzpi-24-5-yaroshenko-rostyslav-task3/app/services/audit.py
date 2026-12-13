@@ -10,6 +10,7 @@ from app.repositories.users import AuditLogRepository
 
 class AuditService:
     def __init__(self, session: Session) -> None:
+        self._session = session
         self._repository = AuditLogRepository(session)
 
     def record(
@@ -31,6 +32,12 @@ class AuditService:
                 details=details or {},
             )
         )
+
+    def record_now(
+        self, action: str, entity: str, entity_id: Any, user_id: uuid.UUID, ip_address: str | None
+    ) -> None:
+        self.record(action, entity, entity_id, user_id, ip_address)
+        self._session.commit()
 
     def search(
         self, user_id: uuid.UUID | None, action: str | None, limit: int, offset: int
