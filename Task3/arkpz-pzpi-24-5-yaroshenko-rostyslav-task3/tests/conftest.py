@@ -1,10 +1,12 @@
 from collections.abc import Callable, Iterator
 from datetime import date, datetime
+from io import BytesIO
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 from sqlalchemy import Engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -18,6 +20,12 @@ from app.models import Base, User
 
 API = get_settings().api_prefix
 DEFAULT_PASSWORD = "Str0ngPassw0rd"
+
+
+def make_jpeg(size: tuple[int, int] = (60, 40)) -> bytes:
+    buffer = BytesIO()
+    Image.new("RGB", size, "white").save(buffer, "JPEG")
+    return buffer.getvalue()
 
 
 def local_today() -> date:
@@ -58,7 +66,9 @@ def db(session_factory: sessionmaker[Session]) -> Iterator[Session]:
 
 @pytest.fixture
 def test_settings(tmp_path: Path) -> Settings:
-    return get_settings().model_copy(update={"upload_dir": tmp_path / "uploads"})
+    return get_settings().model_copy(
+        update={"upload_dir": tmp_path / "uploads", "backup_dir": tmp_path / "backups"}
+    )
 
 
 @pytest.fixture

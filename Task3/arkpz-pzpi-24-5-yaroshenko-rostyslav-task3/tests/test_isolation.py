@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.clock import utc_now
 from app.core.enums import AlertParameter, AlertSeverity
 from app.models import Alert, Notification, User
-from tests.conftest import API, local_today
+from tests.conftest import API, local_today, make_jpeg
 
 OwnerResources = dict[str, str]
 
@@ -84,7 +84,7 @@ def owner_resources(
     device = post(
         "/devices", json={"serial_number": "LL-ISO-1", "name": "Модуль", "location_id": location["id"]}
     )
-    recognition = post("/recognitions", files={"image": ("box.jpg", b"\xff\xd8\xff", "image/jpeg")})
+    recognition = post("/recognitions", files={"image": ("box.jpg", make_jpeg(), "image/jpeg")})
     profile = post("/users/me/profiles", json={"display_name": "Донька"})
 
     owner_id = uuid.UUID(client.get(f"{API}/users/me", headers=user_headers).json()["id"])

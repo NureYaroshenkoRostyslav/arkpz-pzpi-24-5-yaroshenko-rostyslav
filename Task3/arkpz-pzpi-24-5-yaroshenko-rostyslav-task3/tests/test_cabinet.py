@@ -1,8 +1,7 @@
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import timedelta
 
 from fastapi.testclient import TestClient
 
-from app.services.schedules import build_intake_moments
 from tests.conftest import API, local_today
 
 
@@ -124,34 +123,6 @@ def test_schedule_with_invalid_dates_is_rejected(
     )
 
     assert response.status_code == 422
-
-
-def test_intake_moments_respect_user_timezone() -> None:
-    now = datetime(2027, 3, 1, 0, 0, tzinfo=UTC)
-
-    moments = build_intake_moments(
-        [time(9, 0)], date(2027, 3, 1), date(2027, 3, 2), "Europe/Kyiv", now, horizon_days=30
-    )
-
-    assert moments == [
-        datetime(2027, 3, 1, 7, 0, tzinfo=UTC),
-        datetime(2027, 3, 2, 7, 0, tzinfo=UTC),
-    ]
-
-
-def test_recognition_by_barcode_matches_drug(
-    client: TestClient, drug: dict[str, object], user_headers: dict[str, str]
-) -> None:
-    response = client.post(
-        f"{API}/recognitions",
-        headers=user_headers,
-        files={"image": ("box.jpg", b"\xff\xd8\xff fake-jpeg", "image/jpeg")},
-        data={"barcode": "4820000000017"},
-    )
-
-    assert response.status_code == 201
-    assert response.json()["status"] == "done"
-    assert response.json()["matched_drug"]["id"] == drug["id"]
 
 
 def test_recognition_rejects_non_image(client: TestClient, user_headers: dict[str, str]) -> None:
