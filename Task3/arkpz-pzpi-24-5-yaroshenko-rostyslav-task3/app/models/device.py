@@ -15,6 +15,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -50,6 +51,7 @@ class Device(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     firmware_version: Mapped[str | None] = mapped_column(String(FieldLength.FIRMWARE_VERSION))
     status: Mapped[DeviceStatus] = mapped_column(str_enum(DeviceStatus), default=DeviceStatus.ACTIVE)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    location_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     battery_level: Mapped[int | None] = mapped_column(SmallInteger)
     measure_interval_s: Mapped[int] = mapped_column(Integer, default=Validation.DEFAULT_MEASURE_INTERVAL_S)
 
@@ -62,10 +64,14 @@ class Telemetry(Base):
     __table_args__ = (
         UniqueConstraint("device_id", "measured_at"),
         Index("ix_telemetry_device_time", "device_id", "measured_at"),
+        Index("ix_telemetry_location_time", "location_id", "measured_at"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"))
+    location_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("storage_locations.id", ondelete="SET NULL")
+    )
     measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     temperature_c: Mapped[Decimal] = mapped_column(Numeric(5, 2))
     humidity: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
@@ -75,6 +81,15 @@ class Telemetry(Base):
 
 class Alert(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "alerts"
+    __table_args__ = (
+        Index(
+            "uq_alerts_active_parameter",
+            "location_id",
+            "parameter",
+            unique=True,
+            postgresql_where=text(f"status = '{AlertStatus.ACTIVE.value}'"),
+        ),
+    )
 
     location_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("storage_locations.id", ondelete="CASCADE"), index=True
@@ -85,7 +100,7 @@ class Alert(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     status: Mapped[AlertStatus] = mapped_column(str_enum(AlertStatus), default=AlertStatus.ACTIVE)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    max_deviation: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
+    max_deviation: Mapped[Decimal | None] = mapped_column(Numeric(9, 2))
     message: Mapped[str | None] = mapped_column(String(FieldLength.ALERT_MESSAGE))
 
     location: Mapped[StorageLocation] = relationship(lazy="joined")

@@ -23,13 +23,14 @@ from app.core.constants import Amount, FieldLength
 from app.core.enums import CabinetItemStatus, IntakeStatus, LocationKind, RecognitionStatus
 from app.db.base import Base, CreatedAtMixin, TimestampMixin, UUIDPrimaryKeyMixin, str_enum
 from app.models.drug import Drug
+from app.models.user import HealthProfile, User
 
 
 class Recognition(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "recognitions"
 
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    image_path: Mapped[str] = mapped_column(String(FieldLength.URL))
+    image_path: Mapped[str | None] = mapped_column(String(FieldLength.URL))
     status: Mapped[RecognitionStatus] = mapped_column(
         str_enum(RecognitionStatus), default=RecognitionStatus.PENDING
     )
@@ -73,11 +74,27 @@ class CabinetItem(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         str_enum(CabinetItemStatus), default=CabinetItemStatus.ACTIVE
     )
 
+    owner: Mapped[User] = relationship()
+    profile: Mapped[HealthProfile | None] = relationship()
     drug: Mapped[Drug] = relationship(lazy="joined")
     location: Mapped[StorageLocation | None] = relationship(lazy="joined")
     schedules: Mapped[list["Schedule"]] = relationship(
         back_populates="cabinet_item", cascade="all, delete-orphan"
     )
+    placements: Mapped[list["ItemPlacement"]] = relationship(cascade="all, delete-orphan")
+
+
+class ItemPlacement(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "item_placements"
+
+    cabinet_item_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("cabinet_items.id", ondelete="CASCADE"), index=True
+    )
+    location_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("storage_locations.id", ondelete="SET NULL"), index=True
+    )
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Schedule(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -100,6 +117,7 @@ class Schedule(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     end_date: Mapped[date | None] = mapped_column(Date)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
+    profile: Mapped[HealthProfile | None] = relationship()
     cabinet_item: Mapped[CabinetItem] = relationship(back_populates="schedules", lazy="joined")
     intakes: Mapped[list["Intake"]] = relationship(
         back_populates="schedule", cascade="all, delete-orphan", order_by="Intake.planned_at"
@@ -115,5 +133,6 @@ class Intake(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     status: Mapped[IntakeStatus] = mapped_column(str_enum(IntakeStatus), default=IntakeStatus.PLANNED)
     taken_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     snooze_count: Mapped[int] = mapped_column(SmallInteger, default=0)
+    snoozed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     schedule: Mapped[Schedule] = relationship(back_populates="intakes")

@@ -15,6 +15,7 @@ from sqlalchemy import (
     Table,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -78,6 +79,7 @@ class Drug(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     storage_temp_max: Mapped[Decimal | None] = mapped_column(Numeric(4, 1))
     storage_humidity_max: Mapped[int | None] = mapped_column(SmallInteger)
     protect_from_light: Mapped[bool] = mapped_column(Boolean, default=False)
+    room_temp_hours_max: Mapped[int | None] = mapped_column(Integer)
 
     manufacturer: Mapped[Manufacturer | None] = relationship(lazy="joined")
     substances: Mapped[list[ActiveSubstance]] = relationship(
@@ -103,6 +105,9 @@ class Instruction(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
     interactions: Mapped[str | None] = mapped_column(Text)
     storage: Mapped[str | None] = mapped_column(Text)
     contraindication_tags: Mapped[list[str]] = mapped_column(ARRAY(String(FieldLength.TAG)), default=list)
+    dosage_rules: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
+    )
 
     drug: Mapped[Drug] = relationship(back_populates="instructions")
     adapted_versions: Mapped[list["AdaptedInstruction"]] = relationship(

@@ -26,7 +26,9 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     profiles: Mapped[list["HealthProfile"]] = relationship(
-        back_populates="owner", cascade="all, delete-orphan"
+        back_populates="owner",
+        cascade="all, delete-orphan",
+        foreign_keys="HealthProfile.owner_id",
     )
     refresh_tokens: Mapped[list["RefreshToken"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
@@ -58,4 +60,9 @@ class HealthProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     chronic_conditions: Mapped[str | None] = mapped_column(EncryptedText)
     notes: Mapped[str | None] = mapped_column(Text)
 
-    owner: Mapped[User] = relationship(back_populates="profiles")
+    caregiver_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+
+    owner: Mapped[User] = relationship(back_populates="profiles", foreign_keys=[owner_id])
+    caregiver: Mapped[User | None] = relationship(foreign_keys=[caregiver_id])
