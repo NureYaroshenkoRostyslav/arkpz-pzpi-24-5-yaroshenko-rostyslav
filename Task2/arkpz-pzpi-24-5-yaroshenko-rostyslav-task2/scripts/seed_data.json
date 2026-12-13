@@ -1,0 +1,71 @@
+{
+  "manufacturers": [
+    {"name": "Дарниця", "country": "Україна"},
+    {"name": "Фармак", "country": "Україна"},
+    {"name": "Київський вітамінний завод", "country": "Україна"},
+    {"name": "Борщагівський ХФЗ", "country": "Україна"},
+    {"name": "KRKA", "country": "Словенія"}
+  ],
+  "substances": [
+    {"inn_name": "Paracetamol", "name_uk": "Парацетамол"},
+    {"inn_name": "Ibuprofen", "name_uk": "Ібупрофен"},
+    {"inn_name": "Acetylsalicylic acid", "name_uk": "Ацетилсаліцилова кислота"},
+    {"inn_name": "Loratadine", "name_uk": "Лоратадин"},
+    {"inn_name": "Amoxicillin", "name_uk": "Амоксицилін"},
+    {"inn_name": "Omeprazole", "name_uk": "Омепразол"},
+    {"inn_name": "Metformin", "name_uk": "Метформін"},
+    {"inn_name": "Enalapril", "name_uk": "Еналаприл"},
+    {"inn_name": "Insulin glargine", "name_uk": "Інсулін гларгін"},
+    {"inn_name": "Drotaverine", "name_uk": "Дротаверин"},
+    {"inn_name": "Ascorbic acid", "name_uk": "Аскорбінова кислота"}
+  ],
+  "drugs": [
+    {"trade_name": "Парацетамол-Дарниця", "manufacturer": "Дарниця", "dosage_form": "таблетки", "strength": "500 мг", "barcode": "4823002201016", "registration_number": "UA/0001/01/01", "storage_temp_max": 25, "substances": ["Paracetamol"],
+     "instruction": {"indications": "Біль слабкої та помірної інтенсивності, гарячка при застудних захворюваннях.", "dosage": "Дорослим по 1–2 таблетки до 4 разів на добу з інтервалом не менше 4 годин. Не більше 8 таблеток на добу.", "contraindications": "Тяжкі порушення функції печінки або нирок, алкоголізм, підвищена чутливість до парацетамолу.", "side_effects": "Алергічні реакції, нудота, у рідкісних випадках — порушення функції печінки.", "interactions": "Не поєднувати з іншими препаратами, що містять парацетамол, та з алкоголем.", "storage": "Зберігати в оригінальній упаковці при температурі не вище 25 °C.", "tags": ["liver_failure", "kidney_failure", "alcohol"]}},
+    {"trade_name": "Ібупрофен-Дарниця", "manufacturer": "Дарниця", "dosage_form": "таблетки", "strength": "200 мг", "barcode": "4823002202013", "registration_number": "UA/0002/01/01", "storage_temp_max": 25, "substances": ["Ibuprofen"],
+     "instruction": {"indications": "Головний, зубний, м'язовий біль, біль при менструації, гарячка.", "dosage": "Дорослим по 1–2 таблетки 3–4 рази на добу після їди. Не більше 6 таблеток на добу.", "contraindications": "Виразкова хвороба шлунка, тяжка серцева недостатність, третій триместр вагітності.", "side_effects": "Біль у животі, печія, нудота, алергічні реакції.", "interactions": "Посилює дію антикоагулянтів, знижує ефект інгібіторів АПФ.", "storage": "Зберігати при температурі не вище 25 °C.", "tags": ["peptic_ulcer", "pregnancy_3rd_trimester", "heart_failure"]}},
+    {"trade_name": "Аспірин Кардіо", "manufacturer": "Фармак", "dosage_form": "таблетки кишковорозчинні", "strength": "100 мг", "barcode": "4823002203010", "registration_number": "UA/0003/01/01", "storage_temp_max": 25, "substances": ["Acetylsalicylic acid"],
+     "instruction": {"indications": "Профілактика інфаркту міокарда та інсульту.", "dosage": "По 1 таблетці 1 раз на добу перед їдою, запиваючи водою.", "contraindications": "Схильність до кровотеч, виразкова хвороба, дитячий вік до 16 років.", "side_effects": "Печія, нудота, підвищена кровоточивість.", "interactions": "Не поєднувати з іншими нестероїдними протизапальними засобами.", "storage": "Зберігати у сухому місці при температурі не вище 25 °C.", "tags": ["bleeding_disorder", "peptic_ulcer", "children_under_16"]}},
+    {"trade_name": "Лоратадин", "manufacturer": "Київський вітамінний завод", "dosage_form": "таблетки", "strength": "10 мг", "barcode": "4823002204017", "registration_number": "UA/0004/01/01", "storage_temp_max": 25, "substances": ["Loratadine"],
+     "instruction": {"indications": "Сезонний та цілорічний алергічний риніт, кропив'янка.", "dosage": "Дорослим по 1 таблетці 1 раз на добу.", "contraindications": "Підвищена чутливість до лоратадину, дитячий вік до 2 років.", "side_effects": "Головний біль, сонливість, сухість у роті.", "interactions": "Еритроміцин і кетоконазол підвищують концентрацію лоратадину.", "storage": "Зберігати при температурі не вище 25 °C.", "tags": ["children_under_2"]}},
+    {"trade_name": "Амоксил", "manufacturer": "Борщагівський ХФЗ", "dosage_form": "капсули", "strength": "500 мг", "barcode": "4823002205014", "registration_number": "UA/0005/01/01", "is_prescription": true, "storage_temp_max": 25, "substances": ["Amoxicillin"],
+     "instruction": {"indications": "Бактеріальні інфекції дихальних шляхів, сечовивідних шляхів, шкіри.", "dosage": "Дорослим по 1 капсулі 3 рази на добу протягом 7–10 днів. Курс не переривати.", "contraindications": "Алергія на пеніциліни, інфекційний мононуклеоз.", "side_effects": "Діарея, нудота, висип на шкірі.", "interactions": "Знижує ефективність пероральних контрацептивів.", "storage": "Зберігати у сухому місці при температурі не вище 25 °C.", "tags": ["penicillin_allergy"]}},
+    {"trade_name": "Омепразол-Фармак", "manufacturer": "Фармак", "dosage_form": "капсули", "strength": "20 мг", "barcode": "4823002206011", "registration_number": "UA/0006/01/01", "storage_temp_max": 25, "storage_humidity_max": 60, "substances": ["Omeprazole"],
+     "instruction": {"indications": "Виразкова хвороба шлунка та дванадцятипалої кишки, гастроезофагеальна рефлюксна хвороба.", "dosage": "По 1 капсулі 1 раз на добу вранці натщесерце.", "contraindications": "Підвищена чутливість до омепразолу, одночасний прийом нелфінавіру.", "side_effects": "Головний біль, біль у животі, діарея.", "interactions": "Змінює всмоктування кетоконазолу та препаратів заліза.", "storage": "Зберігати у захищеному від вологи місці.", "tags": []}},
+    {"trade_name": "Метформін-Тева", "manufacturer": "KRKA", "dosage_form": "таблетки", "strength": "850 мг", "barcode": "4823002207018", "registration_number": "UA/0007/01/01", "is_prescription": true, "storage_temp_max": 25, "substances": ["Metformin"],
+     "instruction": {"indications": "Цукровий діабет 2 типу.", "dosage": "Початкова доза — по 1 таблетці 2 рази на добу під час або після їди.", "contraindications": "Ниркова недостатність, діабетичний кетоацидоз, алкоголізм.", "side_effects": "Нудота, металевий присмак у роті, діарея.", "interactions": "Йодовмісні контрастні речовини підвищують ризик лактоацидозу.", "storage": "Зберігати при температурі не вище 25 °C.", "tags": ["kidney_failure", "alcohol"]}},
+    {"trade_name": "Еналаприл-Здоров'я", "manufacturer": "KRKA", "dosage_form": "таблетки", "strength": "10 мг", "barcode": "4823002208015", "registration_number": "UA/0008/01/01", "is_prescription": true, "storage_temp_max": 25, "substances": ["Enalapril"],
+     "instruction": {"indications": "Артеріальна гіпертензія, серцева недостатність.", "dosage": "По 1 таблетці 1 раз на добу в один і той самий час.", "contraindications": "Ангіоневротичний набряк в анамнезі, вагітність.", "side_effects": "Сухий кашель, запаморочення, слабкість.", "interactions": "Калійзберігаючі діуретики підвищують рівень калію.", "storage": "Зберігати при температурі не вище 25 °C.", "tags": ["pregnancy"]}},
+    {"trade_name": "Лантус СолоСтар", "manufacturer": "Фармак", "dosage_form": "розчин для ін'єкцій", "strength": "100 ОД/мл", "barcode": "4823002209012", "registration_number": "UA/0009/01/01", "is_prescription": true, "storage_temp_min": 2, "storage_temp_max": 8, "protect_from_light": true, "substances": ["Insulin glargine"],
+     "instruction": {"indications": "Цукровий діабет, що потребує лікування інсуліном.", "dosage": "Підшкірно 1 раз на добу в один і той самий час. Дозу визначає лікар.", "contraindications": "Гіпоглікемія, підвищена чутливість до інсуліну гларгін.", "side_effects": "Гіпоглікемія, реакції в місці ін'єкції.", "interactions": "Бета-блокатори можуть маскувати симптоми гіпоглікемії.", "storage": "Зберігати в холодильнику при 2–8 °C, не заморожувати, захищати від світла.", "tags": ["hypoglycemia"]}},
+    {"trade_name": "Но-Шпа", "manufacturer": "Борщагівський ХФЗ", "dosage_form": "таблетки", "strength": "40 мг", "barcode": "4823002210018", "registration_number": "UA/0010/01/01", "storage_temp_max": 25, "substances": ["Drotaverine"],
+     "instruction": {"indications": "Спазми гладкої мускулатури шлунково-кишкового тракту та сечовивідних шляхів.", "dosage": "Дорослим по 1–2 таблетки 2–3 рази на добу.", "contraindications": "Тяжка печінкова, ниркова або серцева недостатність.", "side_effects": "Головний біль, запаморочення, нудота.", "interactions": "Знижує протипаркінсонічну дію леводопи.", "storage": "Зберігати при температурі не вище 25 °C.", "tags": ["liver_failure", "kidney_failure", "heart_failure"]}},
+    {"trade_name": "Аскорбінова кислота", "manufacturer": "Київський вітамінний завод", "dosage_form": "драже", "strength": "50 мг", "barcode": "4823002211015", "registration_number": "UA/0011/01/01", "storage_temp_max": 25, "storage_humidity_max": 60, "substances": ["Ascorbic acid"],
+     "instruction": {"indications": "Профілактика та лікування дефіциту вітаміну C.", "dosage": "Дорослим по 1–2 драже на добу після їди.", "contraindications": "Схильність до тромбозів, сечокам'яна хвороба.", "side_effects": "Подразнення слизової шлунка, алергічні реакції.", "interactions": "Підвищує всмоктування препаратів заліза.", "storage": "Зберігати у сухому місці при температурі не вище 25 °C.", "tags": ["thrombosis", "kidney_stones"]}}
+  ],
+  "users": {
+    "admin": {"full_name": "Адміністратор LikoLens"},
+    "demo": {
+      "full_name": "Ольга Петренко",
+      "profiles": [
+        {"display_name": "Ольга", "is_primary": true, "birth_date": "1985-04-12", "sex": "female", "weight_kg": 64, "allergies": "пеніцилін", "chronic_conditions": "гіпертензія"},
+        {"display_name": "Мама", "is_primary": false, "birth_date": "1956-09-03", "sex": "female", "weight_kg": 71, "chronic_conditions": "цукровий діабет 2 типу"}
+      ],
+      "locations": [
+        {"name": "Аптечка в коридорі", "kind": "cabinet"},
+        {"name": "Холодильник", "kind": "fridge"}
+      ],
+      "cabinet": [
+        {"barcode": "4823002201016", "location": "Аптечка в коридорі", "quantity": 18, "unit": "табл.", "expiry_days": 420},
+        {"barcode": "4823002202013", "location": "Аптечка в коридорі", "quantity": 9, "unit": "табл.", "expiry_days": 20},
+        {"barcode": "4823002208015", "location": "Аптечка в коридорі", "quantity": 28, "unit": "табл.", "expiry_days": 300, "profile": "Ольга",
+         "schedule": {"dose_amount": 1, "dose_unit": "табл.", "intake_times": ["08:00"], "days": 30}},
+        {"barcode": "4823002207018", "location": "Аптечка в коридорі", "quantity": 56, "unit": "табл.", "expiry_days": 365, "profile": "Мама",
+         "schedule": {"dose_amount": 1, "dose_unit": "табл.", "intake_times": ["08:30", "20:30"], "days": 14}},
+        {"barcode": "4823002209012", "location": "Холодильник", "quantity": 5, "unit": "шпр.", "expiry_days": 180, "profile": "Мама"}
+      ],
+      "device": {"serial_number": "LL-ESP32-0001", "name": "Модуль у холодильнику", "location": "Холодильник", "firmware_version": "1.0.0", "battery_level": 92}
+    }
+  },
+  "telemetry": {"hours": 24, "step_minutes": 30, "base_temperature_c": 5.0, "amplitude_c": 1.5, "humidity": 48, "light_lux": 0}
+}
