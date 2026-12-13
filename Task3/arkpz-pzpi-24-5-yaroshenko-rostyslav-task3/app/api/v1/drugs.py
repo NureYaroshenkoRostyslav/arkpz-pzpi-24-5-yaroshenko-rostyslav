@@ -3,13 +3,21 @@ from typing import Annotated
 
 from fastapi import APIRouter, Path, Query, status
 
-from app.api.deps import AdminUser, ClientIP, CurrentUser, DrugServiceDep, PageDep
+from app.api.deps import (
+    AdminUser,
+    ClientIP,
+    CurrentUser,
+    DrugServiceDep,
+    InstructionServiceDep,
+    PageDep,
+)
 from app.api.pagination import to_page
 from app.core.constants import FieldLength, Validation
-from app.core.enums import Locale
+from app.core.enums import InstructionLevel, Locale
 from app.core.i18n import get_locale
 from app.schemas.common import Page
 from app.schemas.drugs import (
+    AdaptedInstructionRead,
     DrugCreate,
     DrugRead,
     DrugUpdate,
@@ -74,6 +82,18 @@ def get_instruction(
     language: Locale | None = None,
 ) -> object:
     return service.get_instruction(drug_id, language or get_locale())
+
+
+@router.get("/{drug_id}/instruction/adapted", response_model=AdaptedInstructionRead)
+def get_adapted_instruction(
+    drug_id: uuid.UUID,
+    user: CurrentUser,
+    service: InstructionServiceDep,
+    level: InstructionLevel = InstructionLevel.SHORT,
+    language: Locale | None = None,
+    profile_id: uuid.UUID | None = None,
+) -> AdaptedInstructionRead:
+    return service.get_adapted(user, drug_id, language or get_locale(), level, profile_id)
 
 
 @router.post("/{drug_id}/instructions", response_model=InstructionRead, status_code=status.HTTP_201_CREATED)

@@ -3,24 +3,30 @@ import uuid
 from fastapi import APIRouter, status
 
 from app.api.deps import (
+    AccountServiceDep,
     AdminUser,
     ClientIP,
     CurrentUser,
     NotificationServiceDep,
     PageDep,
     ProfileServiceDep,
+    QuotaServiceDep,
     UserServiceDep,
 )
 from app.api.pagination import to_page
 from app.core.enums import UserRole
+from app.schemas.accounts import AccountExport
 from app.schemas.common import Page
 from app.schemas.users import (
+    AccountDelete,
     AdminUserUpdate,
+    CaregiverAssign,
     HealthProfileCreate,
     HealthProfileRead,
     HealthProfileUpdate,
     NotificationRead,
     PasswordChange,
+    PlanUsage,
     UserRead,
     UserUpdate,
 )
@@ -42,6 +48,21 @@ def update_me(data: UserUpdate, user: CurrentUser, service: UserServiceDep) -> o
 @me_router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
 def change_password(data: PasswordChange, user: CurrentUser, service: UserServiceDep) -> None:
     service.change_password(user, data)
+
+
+@me_router.get("/usage", response_model=PlanUsage)
+def get_plan_usage(user: CurrentUser, service: QuotaServiceDep) -> PlanUsage:
+    return service.usage(user)
+
+
+@me_router.get("/export", response_model=AccountExport)
+def export_account(user: CurrentUser, service: AccountServiceDep, ip: ClientIP) -> AccountExport:
+    return service.export(user, ip)
+
+
+@me_router.post("/delete", status_code=status.HTTP_204_NO_CONTENT)
+def delete_account(data: AccountDelete, user: CurrentUser, service: AccountServiceDep, ip: ClientIP) -> None:
+    service.delete(user, data.password, ip)
 
 
 @me_router.get("/profiles", response_model=Page[HealthProfileRead])
@@ -69,6 +90,22 @@ def update_profile(
 @me_router.delete("/profiles/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_profile(profile_id: uuid.UUID, user: CurrentUser, service: ProfileServiceDep) -> None:
     service.delete(user, profile_id)
+
+
+@me_router.put("/profiles/{profile_id}/caregiver", response_model=HealthProfileRead)
+def assign_caregiver(
+    profile_id: uuid.UUID,
+    data: CaregiverAssign,
+    user: CurrentUser,
+    service: ProfileServiceDep,
+    ip: ClientIP,
+) -> object:
+    return service.assign_caregiver(user, profile_id, data.email, ip)
+
+
+@me_router.delete("/profiles/{profile_id}/caregiver", status_code=status.HTTP_204_NO_CONTENT)
+def remove_caregiver(profile_id: uuid.UUID, user: CurrentUser, service: ProfileServiceDep) -> None:
+    service.remove_caregiver(user, profile_id)
 
 
 @me_router.get("/notifications", response_model=Page[NotificationRead])
@@ -117,5 +154,5 @@ def admin_update_user(
 
 
 @admin_router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-def admin_delete_user(user_id: uuid.UUID, admin: AdminUser, service: UserServiceDep, ip: ClientIP) -> None:
-    service.admin_delete(admin, user_id, ip)
+def admin_delete_user(user_id: uuid.UUID, admin: AdminUser, service: AccountServiceDep, ip: ClientIP) -> None:
+    service.delete_by_admin(admin, user_id, ip)

@@ -12,11 +12,13 @@ from app.api.deps import (
     PageDep,
     RecognitionServiceDep,
     ScheduleServiceDep,
+    StorageServiceDep,
 )
 from app.api.pagination import to_page
 from app.core.constants import Validation
 from app.core.enums import CabinetItemStatus, IntakeStatus
 from app.schemas.cabinet import (
+    AdherenceRead,
     CabinetItemCreate,
     CabinetItemRead,
     CabinetItemUpdate,
@@ -32,6 +34,7 @@ from app.schemas.cabinet import (
     ScheduleUpdate,
 )
 from app.schemas.common import Page
+from app.schemas.storage import LocationRiskRead, LocationStateRead
 
 locations_router = APIRouter(prefix="/locations", tags=["storage locations"])
 cabinet_router = APIRouter(prefix="/cabinet", tags=["medicine cabinet"])
@@ -65,6 +68,20 @@ def update_location(
 @locations_router.delete("/{location_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_location(location_id: uuid.UUID, user: CurrentUser, service: LocationServiceDep) -> None:
     service.delete(user, location_id)
+
+
+@locations_router.get("/{location_id}/state", response_model=LocationStateRead)
+def get_location_state(
+    location_id: uuid.UUID, user: CurrentUser, service: StorageServiceDep
+) -> LocationStateRead:
+    return service.describe_location(user, location_id)
+
+
+@locations_router.get("/{location_id}/risk", response_model=LocationRiskRead)
+def get_location_risk(
+    location_id: uuid.UUID, user: CurrentUser, service: StorageServiceDep
+) -> LocationRiskRead:
+    return service.assess_location(user, location_id)
 
 
 @cabinet_router.get("", response_model=Page[CabinetItemRead])
@@ -142,6 +159,17 @@ def list_intakes(
 ) -> object:
     result = service.list_intakes(user, date_from, date_to, status_filter, page.limit, page.offset)
     return to_page(result, page, IntakeRead)
+
+
+@intakes_router.get("/adherence", response_model=AdherenceRead)
+def get_adherence(
+    user: CurrentUser,
+    service: ScheduleServiceDep,
+    date_from: AwareDatetime | None = None,
+    date_to: AwareDatetime | None = None,
+    profile_id: uuid.UUID | None = None,
+) -> AdherenceRead:
+    return service.adherence(user, date_from, date_to, profile_id)
 
 
 @intakes_router.patch("/{intake_id}", response_model=IntakeRead)
