@@ -5,8 +5,8 @@ from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
 
 from app.core.clock import utc_now
-from app.core.constants import AuditAction, Pagination
-from app.core.enums import AlertStatus, DeviceStatus
+from app.core.constants import AuditAction, Pagination, Validation
+from app.core.enums import AlertStatus, DeviceStatus, NotificationKind
 from app.core.exceptions import (
     AuthenticationError,
     ConflictError,
@@ -14,11 +14,13 @@ from app.core.exceptions import (
     NotFoundError,
     PermissionDeniedError,
 )
+from app.core.localization import format_moment
 from app.core.security import generate_secret_token, hash_token
 from app.models import Alert, Device, Telemetry, User
 from app.repositories.base import PageResult
 from app.repositories.cabinet import StorageLocationRepository
 from app.repositories.devices import AlertRepository, DeviceRepository, TelemetryRepository
+from app.repositories.system import CertificateRepository
 from app.schemas.devices import (
     DeviceConfig,
     DeviceCreate,
@@ -26,8 +28,13 @@ from app.schemas.devices import (
     TelemetryBatch,
     TelemetryIngestResult,
 )
+from app.schemas.settings import MonitoringSettings
 from app.services.audit import AuditService
 from app.services.base import BaseService
+from app.services.incidents import IncidentService
+from app.services.notifications import NotificationPublisher
+from app.services.quotas import QuotaService
+from app.services.storage import StorageMonitoringService, offline_after
 
 
 def _telemetry_window(date_from: datetime | None, date_to: datetime | None) -> tuple[datetime, datetime]:
@@ -38,9 +45,18 @@ def _telemetry_window(date_from: datetime | None, date_to: datetime | None) -> t
     return start, end
 
 
+def _location_at(device: Device, moment: datetime) -> uuid.UUID | None:
+    if device.location_since is not None and moment < device.location_since:
+        return None
+    return device.location_id
+
+
 class DeviceService(BaseService):
-    def __init__(self, session: Session, audit: AuditService) -> None:
+    def __init__(self, session: Session, audit: AuditService, quotas: QuotaService) -> None:
         super().__init__(session)
+        self._alerts = AlertRepository(session)
+        self._certificates = CertificateRepository(session)
+        self._quotas = quotas
         self._devices = DeviceRepository(session)
         self._locations = StorageLocationRepository(session)
         self._audit = audit
@@ -58,6 +74,7 @@ class DeviceService(BaseService):
         if self._devices.get_by_serial(data.serial_number):
             raise ConflictError("serial_taken")
         self._ensure_location_owned(owner, data.location_id)
+        self._quotas.ensure_can_add_device(owner)
         raw_token = generate_secret_token()
         device = self._devices.add(
             Device(owner_id=owner.id, token_hash=hash_token(raw_token), **data.model_dump())
@@ -70,7 +87,12 @@ class DeviceService(BaseService):
         device = self.get(owner, device_id)
         if "location_id" in data.model_fields_set:
             self._ensure_location_owned(owner, data.location_id)
+        is_moved = "location_id" in data.model_fields_set and data.location_id != device.location_id
+        if is_moved or data.status is DeviceStatus.INACTIVE:
+            self._alerts.close_for_device(device.id, utc_now())
         self._apply_changes(device, data)
+        if is_moved:
+            device.location_since = utc_now()
         self._commit()
         return self._refresh(device)
 
@@ -83,7 +105,11 @@ class DeviceService(BaseService):
         return device, raw_token
 
     def delete(self, owner: User, device_id: uuid.UUID) -> None:
-        self._devices.delete(self.get(owner, device_id))
+        device = self.get(owner, device_id)
+        now = utc_now()
+        self._alerts.close_for_device(device.id, now)
+        self._certificates.revoke_for_device(device.id, now)
+        self._devices.delete(device)
         self._commit()
 
     def authenticate(self, raw_token: str) -> Device:
@@ -100,27 +126,69 @@ class DeviceService(BaseService):
 
 
 class TelemetryService(BaseService):
-    def __init__(self, session: Session) -> None:
+    def __init__(
+        self,
+        session: Session,
+        rules: MonitoringSettings,
+        storage: StorageMonitoringService,
+        incidents: IncidentService,
+        publisher: NotificationPublisher,
+    ) -> None:
         super().__init__(session)
+        self._rules = rules
+        self._storage = storage
+        self._incidents = incidents
+        self._publisher = publisher
         self._telemetry = TelemetryRepository(session)
         self._devices = DeviceRepository(session)
         self._locations = StorageLocationRepository(session)
         self._alerts = AlertRepository(session)
 
     def ingest(self, device: Device, batch: TelemetryBatch) -> TelemetryIngestResult:
-        rows = [{"device_id": device.id, **reading.model_dump()} for reading in batch.readings]
+        now = utc_now()
+        if any(reading.measured_at > now + Validation.CLOCK_SKEW for reading in batch.readings):
+            raise DomainValidationError("reading_from_future")
+        rows = [
+            {
+                "device_id": device.id,
+                "location_id": _location_at(device, reading.measured_at),
+                **reading.model_dump(),
+            }
+            for reading in batch.readings
+        ]
         accepted = self._telemetry.insert_ignore_duplicates(rows)
-        device.last_seen_at = utc_now()
+        device.last_seen_at = now
         if batch.battery_level is not None:
-            device.battery_level = batch.battery_level
+            self._update_battery(device, batch.battery_level)
         if batch.firmware_version is not None:
             device.firmware_version = batch.firmware_version
+        config = DeviceConfig(measure_interval_s=device.measure_interval_s)
+        if device.location is not None:
+            conditions = self._storage.conditions_for(device.location.id)
+            config = DeviceConfig(
+                measure_interval_s=device.measure_interval_s,
+                temperature_min_c=conditions.temp_min,
+                temperature_max_c=conditions.temp_max,
+                humidity_max=conditions.humidity_max,
+            )
+            if accepted:
+                earliest = min(reading.measured_at for reading in batch.readings)
+                self._incidents.process(device, device.location, conditions, earliest)
         self._commit()
         return TelemetryIngestResult(
             accepted=accepted,
             duplicates=len(rows) - accepted,
-            config=DeviceConfig(measure_interval_s=device.measure_interval_s),
+            config=config,
         )
+
+    def _update_battery(self, device: Device, level: int) -> None:
+        threshold = self._rules.low_battery_percent
+        was_low = device.battery_level is not None and device.battery_level < threshold
+        device.battery_level = level
+        if level < threshold and not was_low:
+            self._publisher.publish(
+                device.owner, NotificationKind.LOW_BATTERY, device=device.name, level=level
+            )
 
     def list_for_location(
         self,
@@ -132,8 +200,7 @@ class TelemetryService(BaseService):
         if self._locations.get_owned(location_id, owner.id) is None:
             raise NotFoundError("storage_location")
         start, end = _telemetry_window(date_from, date_to)
-        device_ids = self._devices.list_ids_for_location(location_id)
-        return self._telemetry.list_range(device_ids, start, end, Pagination.TELEMETRY_MAX_POINTS)
+        return self._telemetry.list_for_location(location_id, start, end, Pagination.TELEMETRY_MAX_POINTS)
 
     def list_for_device(
         self,
@@ -145,7 +212,7 @@ class TelemetryService(BaseService):
         if self._devices.get_owned(device_id, owner.id) is None:
             raise NotFoundError("device")
         start, end = _telemetry_window(date_from, date_to)
-        return self._telemetry.list_range([device_id], start, end, Pagination.TELEMETRY_MAX_POINTS)
+        return self._telemetry.list_for_device(device_id, start, end, Pagination.TELEMETRY_MAX_POINTS)
 
     def list_alerts(
         self, owner: User, status: AlertStatus | None, limit: int, offset: int
@@ -157,3 +224,29 @@ class TelemetryService(BaseService):
         if alert is None:
             raise NotFoundError("alert")
         return alert
+
+
+class DeviceMonitor:
+    def __init__(self, session: Session, rules: MonitoringSettings, publisher: NotificationPublisher) -> None:
+        self._devices = DeviceRepository(session)
+        self._rules = rules
+        self._publisher = publisher
+
+    def notify_offline(self, now: datetime) -> int:
+        silent_since = now - timedelta(minutes=self._rules.offline_after_minutes)
+        return sum(
+            self._notify(device, device.last_seen_at)
+            for device in self._devices.list_silent_since(silent_since)
+            if device.last_seen_at is not None
+            and now - device.last_seen_at > offline_after(device, self._rules)
+        )
+
+    def _notify(self, device: Device, last_seen_at: datetime) -> bool:
+        owner = device.owner
+        return self._publisher.publish(
+            owner,
+            NotificationKind.DEVICE_OFFLINE,
+            f"{device.id}:{last_seen_at.isoformat()}",
+            device=device.name,
+            moment=format_moment(last_seen_at, owner.timezone),
+        )
