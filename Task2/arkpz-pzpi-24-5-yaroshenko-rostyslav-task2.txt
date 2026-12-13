@@ -1,0 +1,1291 @@
+МІНІСТЕРСТВО ОСВІТИ І НАУКИ УКРАЇНИ
+ХАРКІВСЬКИЙ НАЦІОНАЛЬНИЙ УНІВЕРСИТЕТ РАДІОЕЛЕКТРОНІКИ
+
+Кафедра «Програмна інженерія»
+
+Звіт до лабораторної роботи №2 з дисципліни
+«Аналіз та рефакторинг коду програмного забезпечення»
+на тему «РОЗРОБКА БАЗИ ДАНИХ ДЛЯ СЕРВЕРНОЇ ЧАСТИНИ ПРОГРАМНОЇ СИСТЕМИ ТА ПРИКЛАДНОГО ПРОГРАМНОГО ІНТЕРФЕЙСУ (API)»
+
+Виконав: здобувач ПЗПІ-24-5 Ярошенко Р. С.
+Перевірив: асистент кафедри ПІ Дашенков Д. С.
+
+Харків 2026
+
+ЗМІСТ
+
+1 ІСТОРІЯ ЗМІН
+2 ЗАВДАННЯ
+3 ОПИС ВИКОНАНОЇ РОБОТИ
+  3.1 Будова програмної системи
+  3.2 Інженерні рішення
+  3.3 Модель даних
+  3.4 Специфікація REST API
+  3.5 Взаємодія серверної частини з базою даних
+  3.6 Взаємодія серверної частини з клієнтами
+  3.7 Перевірка роботи серверної частини
+4 ВИСНОВКИ
+ДОДАТОК А Відеозапис
+ДОДАТОК Б Програмний код
+
+1 ІСТОРІЯ ЗМІН
+
+У таблиці 1 наведено історію змін звіту та програмного коду лабораторної роботи.
+
+Таблиця 1 – Історія змін
+№ | Дата | Версія звіту | Опис змін та виправлень
+1 | 07.12.2026 | 0.1 | Створено структуру звіту, розроблено базу даних і REST API
+2 | 07.12.2026 | 0.2 | Додано діаграми, специфікацію API, фрагменти коду та результати тестування
+
+2 ЗАВДАННЯ
+
+Метою лабораторної роботи є розроблення бази даних для серверної частини програмної системи LikoLens та прикладного програмного інтерфейсу (REST API) для роботи з цією базою даних.
+Відповідно до завдання потрібно:
+– розробити будову програмної системи та UML-діаграму прецедентів;
+– розробити ER-діаграму даних і діаграму структури бази даних;
+– створити базу даних, реалізувати ORM-шар і функції роботи з базою даних;
+– розробити REST API та його специфікацію;
+– перевірити роботу програмного коду серверної частини;
+– завантажити програмний код у GitHub-репозиторій і записати відео з демонстрацією роботи.
+Тема проєкту: «Програмна система для надання інструкцій із застосування лікарських засобів у зручній формі за фотографією упаковки». Функціональність серверної частини визначено у документі Vision & Scope (лабораторна робота №1). У цій роботі реалізовано зберігання даних, автентифікацію, керування довідником препаратів і домашньою аптечкою, розклад прийому та прийом телеметрії від IoT-модуля. Складну бізнес-логіку (розпізнавання упаковки, спрощення інструкцій, розрахунок середньої кінетичної температури) буде реалізовано в лабораторній роботі №3.
+
+3 ОПИС ВИКОНАНОЇ РОБОТИ
+
+3.1 Будова програмної системи
+
+Програмна система LikoLens складається з чотирьох частин: серверної частини (REST API та база даних), мобільного застосунку, веб-панелі адміністратора та IoT-модуля контролю умов зберігання. Усі клієнти взаємодіють із сервером через єдиний REST API за протоколом HTTP(S) у форматі JSON. Мобільний застосунок і веб-панель автентифікуються JWT-токеном у заголовку Authorization, IoT-модуль – власним токеном пристрою в заголовку X-Device-Token.
+Серверну частину реалізовано мовою Python 3.13 з використанням фреймворку FastAPI. Для доступу до бази даних використано ORM SQLAlchemy 2, для міграцій схеми – Alembic, для валідації та серіалізації даних – Pydantic 2. Як СУБД обрано PostgreSQL 17 з розширенням pg_trgm. Сервер запускається ASGI-сервером Uvicorn.
+Код серверної частини поділено на шари, кожен з яких має одну відповідальність:
+– app/api – маршрутизатори (роутери) REST API, залежності (автентифікація, сесія БД, сервіси) та обробники помилок; шар відповідає лише за протокол HTTP;
+– app/services – бізнес-логіка та межі транзакцій: сервіс виконує сценарій і фіксує транзакцію;
+– app/repositories – доступ до даних: запити SQLAlchemy, пагінація, фільтрація за власником; репозиторії не фіксують транзакцій;
+– app/models – ORM-моделі (20 таблиць), обмеження цілісності та індекси;
+– app/schemas – Pydantic-схеми запитів і відповідей, які відокремлюють API від структури БД;
+– app/core – конфігурація, константи, перелічення, безпека, шифрування, локалізація повідомлень, ієрархія винятків;
+– alembic – міграції схеми бази даних; scripts – наповнення демонстраційними даними та експорт специфікації OpenAPI; tests – автоматизовані інтеграційні тести.
+Залежності між шарами спрямовані лише вниз: роутер викликає сервіс, сервіс – репозиторії, репозиторій – ORM. Об’єкти сервісів створюються механізмом впровадження залежностей FastAPI (Depends), тому кожен запит отримує власну сесію бази даних, а в тестах залежності легко підмінити. Усі числові обмеження, довжини полів, назви заголовків і коди дій аудиту винесено в модуль app/core/constants.py, а параметри середовища (рядок підключення до БД, секрети, час життя токенів) – у змінні середовища, які читаються класом Settings.
+
+[Рисунок 1 – UML-діаграма прецедентів програмної системи LikoLens]
+
+На рисунку 1 наведено UML-діаграму прецедентів. Актор «Гість» може зареєструватися та увійти в систему. «Користувач» успадковує можливості гостя та працює з профілями здоров’я, пошуком препаратів, інструкціями, домашньою аптечкою, розкладом прийому та IoT-модулями. «Адміністратор» успадковує можливості користувача, а також керує довідником препаратів, користувачами та переглядає журнал аудиту. «IoT-модуль» передає показники телеметрії та отримує конфігурацію вимірювань; кожен його запит включає автентифікацію токеном пристрою.
+
+3.2 Інженерні рішення
+
+Під час розроблення серверної частини прийнято такі інженерні рішення.
+1. Шарова архітектура та одиниця роботи. Сервіс отримує сесію SQLAlchemy та кілька репозиторіїв, виконує в межах однієї транзакції всі зміни сценарію і лише після цього викликає commit. Тому створення розкладу разом із графіком прийомів або реєстрація користувача разом з основним профілем здоров’я виконуються атомарно. У разі будь-якого винятку залежність get_session відкочує транзакцію (лістинг 1).
+2. Первинні ключі. Для більшості таблиць використано UUID: ідентифікатори не можна перебрати послідовно, їх безпечно передавати в URL та генерувати без звернення до БД. Для таблиць із великим обсягом записів (telemetry, audit_logs) використано BIGINT IDENTITY, що зменшує розмір індексів.
+3. Цілісність даних на рівні БД. Окрім зовнішніх ключів, схема містить обмеження унікальності (email, штрихкод, серійний номер пристрою, назва місця зберігання в межах власника, пара «пристрій – час вимірювання», пара «розклад – плановий час прийому») та CHECK-обмеження (діапазон температур зберігання, вологість 0–100 %, рівень заряду, інтервал вимірювань). Для зовнішніх ключів явно задано поведінку під час видалення: CASCADE для залежних даних користувача, RESTRICT для препарату, що використовується в аптечках, SET NULL для необов’язкових зв’язків. Імена обмежень формуються єдиною угодою іменування, що робить міграції Alembic передбачуваними.
+4. Типи даних PostgreSQL. Час зберігається як TIMESTAMPTZ (у UTC), час прийому в розкладі – як масив TIME у часовому поясі користувача, теги протипоказань – як масив рядків, адаптовані інструкції, кандидати розпізнавання та деталі аудиту – у JSONB. Перелічення зберігаються як VARCHAR з перевіркою на рівні застосунку, що дозволяє додавати нові значення без складних міграцій.
+5. Нечіткий пошук препаратів. Для пошуку за торговою назвою використано розширення pg_trgm і GIN-індекс ix_drugs_trade_name_trgm. Запит поєднує схожість триграм (поріг 0,2), пошук підрядка та пошук за діючою речовиною, а результати впорядковуються за схожістю (лістинг 3). Тому запит «парацитамол» з помилкою знаходить препарат «Парацетамол».
+6. Безпека. Паролі хешуються алгоритмом Argon2id з автоматичним перехешуванням у разі зміни параметрів. Доступ здійснюється за короткоживучим JWT access-токеном (15 хв) і refresh-токеном (30 днів). Refresh-токен зберігається в БД лише як SHA-256-хеш і під час кожного оновлення відкликається та замінюється новим (ротація), тому повторне використання викраденого токена неможливе. Токени IoT-пристроїв також зберігаються як хеші та показуються лише один раз. Медичні дані профілю (алергії, хронічні захворювання) шифруються алгоритмом AES-256-GCM за допомогою власного типу SQLAlchemy EncryptedText (лістинг 5): у базі даних вони не зберігаються у відкритому вигляді.
+7. Ізоляція даних користувачів. Репозиторії сутностей, що належать користувачу, успадковують клас OwnedRepository, у якому кожен запит обмежується умовою owner_id (лістинг 2). Звернення до чужого запису повертає 404, а не 403, тому неможливо навіть дізнатися про існування чужих ідентифікаторів (захист від IDOR). Адміністративні маршрути захищено залежністю require_admin, а важливі дії (вхід, зміна користувача, змінення довідника, реєстрація пристрою) записуються до журналу аудиту.
+8. Ідемпотентний прийом телеметрії. IoT-модуль надсилає пакети до 500 вимірювань і за відсутності зв’язку повторює відправлення. Унікальне обмеження (device_id, measured_at) і вставка INSERT … ON CONFLICT DO NOTHING гарантують, що повторний пакет не створить дублікатів, а відповідь містить кількість прийнятих записів, кількість дублікатів і поточну конфігурацію вимірювань для пристрою (лістинг 4).
+9. Часові пояси. Плановий час прийому обчислюється з локального часу розкладу в часовому поясі користувача (бібліотека zoneinfo) і зберігається в UTC, тому перехід на літній час не зсуває прийоми. Графік генерується на горизонт 30 днів і перебудовується під час змінення розкладу; підтвердження прийому зменшує залишок препарату в аптечці.
+10. Єдиний формат помилок і локалізація. Сервіси генерують доменні винятки (NotFoundError, ConflictError, AuthenticationError тощо) з ключем повідомлення, а обробники перетворюють їх на відповідь {"error": {"code", "message", "details"}}. Текст повідомлення обирається за заголовком Accept-Language (українська або англійська мова), а мова відповіді повертається в заголовку Content-Language. Порушення обмежень БД, яке не було перевірено заздалегідь, перетворюється на відповідь 409 Conflict.
+11. Конфігурація та відсутність «магічних» значень. Секрети та рядки підключення читаються зі змінних середовища або файлу .env (до репозиторію потрапляє лише шаблон .env.example). Константи валідації одночасно використовуються в Pydantic-схемах і CHECK-обмеженнях моделей, тому правила перевірки даних в API та в БД не можуть розійтися.
+
+3.3 Модель даних
+
+[Рисунок 2 – ER-діаграма даних програмної системи LikoLens]
+
+ER-діаграму даних наведено на рисунку 2 (нотація «воронячої лапки»). Центральними сутностями є «Користувач», «Препарат» і «Препарат в аптечці». Користувач має профілі здоров’я (себе та членів родини), місця зберігання, IoT-пристрої, розпізнавання, сповіщення та токени оновлення. Препарат належить виробнику, має кілька діючих речовин (зв’язок «багато до багатьох»), версійні інструкції різними мовами та адаптовані (спрощені) версії інструкцій. Препарат в аптечці пов’язує користувача, препарат, місце зберігання та профіль; на його основі створюється розклад прийому, а розклад породжує окремі прийоми. IoT-пристрій розташовано в місці зберігання; він передає показники телеметрії, а відхилення від норм фіксуються як інциденти зберігання.
+
+[Рисунок 3 – Діаграма структури БД: користувачі, довідник препаратів і розпізнавання]
+
+[Рисунок 4 – Діаграма структури БД: аптечка, розклад прийому та IoT-моніторинг]
+
+Діаграму структури бази даних наведено на рисунках 3 і 4. Через великий обсяг схему поділено на дві частини; таблиці з іншої частини показано пунктиром лише з первинним ключем. Для кожного стовпця вказано тип PostgreSQL, ознаки первинного (PK) і зовнішнього (FK) ключа, унікальності (UQ) та обов’язковості (NN). Зв’язок М:N між препаратами та діючими речовинами реалізовано таблицею drug_substances зі складеним первинним ключем.
+
+Таблиця 2 – Таблиці бази даних
+Таблиця | Призначення
+users | Облікові записи, роль, мова, часовий пояс, тарифний план
+refresh_tokens | Хеші refresh-токенів, термін дії, ознака відкликання
+health_profiles | Профілі здоров’я користувача та членів родини (медичні поля зашифровано)
+notifications | Сповіщення користувача
+audit_logs | Журнал аудиту дій користувачів і адміністраторів
+system_settings | Системні налаштування у форматі «ключ – значення JSONB»
+manufacturers | Виробники лікарських засобів
+active_substances | Діючі речовини (МНН і українська назва)
+drugs | Довідник препаратів: форма, дозування, штрихкод, умови зберігання
+drug_substances | Зв’язок М:N препаратів і діючих речовин
+instructions | Версії офіційних інструкцій різними мовами
+adapted_instructions | Спрощені версії інструкцій (JSONB)
+recognitions | Запити на розпізнавання фото упаковки та їх результат
+storage_locations | Місця зберігання (аптечка, холодильник тощо)
+cabinet_items | Препарати в домашній аптечці: кількість, термін придатності, статус
+schedules | Розклади прийому: доза, час прийому, період
+intakes | Окремі заплановані прийоми та їх статус
+devices | IoT-модулі: серійний номер, хеш токена, стан, конфігурація
+telemetry | Показники температури, вологості та освітленості
+alerts | Інциденти порушення умов зберігання
+
+Схему бази даних створено міграцією Alembic 0001_initial_schema, яка також вмикає розширення pg_trgm. Застосування міграції виконується командою alembic upgrade head, наповнення демонстраційними даними – скриптом scripts/seed.py (11 препаратів з інструкціями, 2 користувачі, аптечка з розкладами, IoT-модуль і 48 показників телеметрії).
+
+3.4 Специфікація REST API
+
+REST API розміщено за префіксом /api/v1 і описано у форматі OpenAPI 3.1. Специфікація генерується автоматично з коду маршрутизаторів і Pydantic-схем, доступна в інтерактивному вигляді за адресою /docs (Swagger UI) та /redoc і експортується у файл docs/openapi.json скриптом scripts/export_openapi.py. API містить 41 шлях і 65 операцій.
+Загальні правила API:
+– формат даних – JSON (UTF-8), для завантаження фото – multipart/form-data;
+– автентифікація – заголовок Authorization: Bearer <access_token>; для IoT-модуля – заголовок X-Device-Token;
+– списки повертаються у форматі {items, total, limit, offset}; параметри limit (1–100, за замовчуванням 20) та offset;
+– коди відповідей: 200 OK, 201 Created, 204 No Content, 401 Unauthorized, 403 Forbidden, 404 Not Found, 409 Conflict, 413 Payload Too Large, 422 Unprocessable Entity;
+– помилки мають єдину структуру {"error": {"code", "message", "details"}}, мова повідомлення визначається заголовком Accept-Language (uk, en).
+
+Таблиця 3 – Специфікація ендпоінтів REST API
+Метод | Шлях (/api/v1) | Доступ | Призначення
+POST | /auth/register | Публічний | Реєстрація користувача
+POST | /auth/login | Публічний | Вхід, видача пари токенів
+POST | /auth/refresh | Публічний | Оновлення пари токенів (ротація)
+POST | /auth/logout | Користувач | Вихід, відкликання refresh-токенів
+GET | /users/me | Користувач | Дані поточного користувача
+PATCH | /users/me | Користувач | Змінення налаштувань користувача
+POST | /users/me/password | Користувач | Змінення пароля
+GET | /users/me/profiles | Користувач | Список профілів здоров’я
+POST | /users/me/profiles | Користувач | Створення профілю здоров’я
+GET | /users/me/profiles/{profile_id} | Користувач | Отримання профілю
+PATCH | /users/me/profiles/{profile_id} | Користувач | Змінення профілю
+DELETE | /users/me/profiles/{profile_id} | Користувач | Видалення профілю
+GET | /users/me/notifications | Користувач | Список сповіщень
+POST | /users/me/notifications/{notification_id}/read | Користувач | Позначення сповіщення прочитаним
+POST | /users/me/notifications/read-all | Користувач | Позначення всіх сповіщень прочитаними
+GET | /admin/users | Адмін. | Пошук користувачів
+GET | /admin/users/{user_id} | Адмін. | Отримання користувача
+PATCH | /admin/users/{user_id} | Адмін. | Змінення ролі, плану, блокування
+DELETE | /admin/users/{user_id} | Адмін. | Видалення користувача
+GET | /admin/audit-logs | Адмін. | Перегляд журналу аудиту
+GET | /drugs | Користувач | Нечіткий пошук препаратів
+POST | /drugs | Адмін. | Додавання препарату
+GET | /drugs/barcode/{barcode} | Користувач | Пошук препарату за штрихкодом
+GET | /drugs/{drug_id} | Користувач | Отримання препарату
+PATCH | /drugs/{drug_id} | Адмін. | Змінення препарату
+DELETE | /drugs/{drug_id} | Адмін. | Видалення препарату
+GET | /drugs/{drug_id}/instruction | Користувач | Актуальна інструкція мовою запиту
+POST | /drugs/{drug_id}/instructions | Адмін. | Додавання нової версії інструкції
+GET | /manufacturers | Користувач | Список виробників
+POST | /manufacturers | Адмін. | Додавання виробника
+GET | /substances | Користувач | Список діючих речовин
+POST | /substances | Адмін. | Додавання діючої речовини
+GET | /locations | Користувач | Список місць зберігання
+POST | /locations | Користувач | Створення місця зберігання
+GET | /locations/{location_id} | Користувач | Отримання місця зберігання
+PATCH | /locations/{location_id} | Користувач | Змінення місця зберігання
+DELETE | /locations/{location_id} | Користувач | Видалення місця зберігання
+GET | /cabinet | Користувач | Вміст аптечки з фільтрами
+POST | /cabinet | Користувач | Додавання препарату в аптечку
+GET | /cabinet/{item_id} | Користувач | Отримання позиції аптечки
+PATCH | /cabinet/{item_id} | Користувач | Змінення позиції аптечки
+DELETE | /cabinet/{item_id} | Користувач | Видалення позиції аптечки
+GET | /schedules | Користувач | Список розкладів прийому
+POST | /schedules | Користувач | Створення розкладу та графіка прийомів
+GET | /schedules/{schedule_id} | Користувач | Отримання розкладу
+PATCH | /schedules/{schedule_id} | Користувач | Змінення розкладу, перебудова графіка
+DELETE | /schedules/{schedule_id} | Користувач | Видалення розкладу
+GET | /intakes | Користувач | Прийоми за період і статусом
+PATCH | /intakes/{intake_id} | Користувач | Підтвердження, відкладення або пропуск прийому
+POST | /recognitions | Користувач | Завантаження фото упаковки
+GET | /recognitions | Користувач | Історія розпізнавань
+GET | /recognitions/{recognition_id} | Користувач | Результат розпізнавання
+POST | /recognitions/{recognition_id}/confirm | Користувач | Підтвердження препарату користувачем
+GET | /devices | Користувач | Список IoT-пристроїв
+POST | /devices | Користувач | Реєстрація пристрою, видача токена
+GET | /devices/{device_id} | Користувач | Отримання пристрою
+PATCH | /devices/{device_id} | Користувач | Змінення пристрою та конфігурації
+DELETE | /devices/{device_id} | Користувач | Видалення пристрою
+POST | /devices/{device_id}/token | Користувач | Перевипуск токена пристрою
+GET | /devices/{device_id}/telemetry | Користувач | Телеметрія пристрою за період
+POST | /telemetry | IoT-токен | Прийом пакета телеметрії від пристрою
+GET | /telemetry/locations/{location_id} | Користувач | Телеметрія місця зберігання за період
+GET | /alerts | Користувач | Список інцидентів зберігання
+GET | /alerts/{alert_id} | Користувач | Отримання інциденту
+GET | /health | Публічний | Перевірка стану сервера та БД
+
+Приклад запиту на прийом телеметрії від IoT-модуля та відповіді сервера:
+
+POST /api/v1/telemetry
+X-Device-Token: <токен пристрою>
+{"readings": [{"measured_at": "2026-12-07T10:00:00Z",
+               "temperature_c": 5.4, "humidity": 48}],
+ "battery_level": 92, "firmware_version": "1.0.0"}
+
+200 OK
+{"accepted": 1, "duplicates": 0,
+ "config": {"measure_interval_s": 60, "temperature_min_c": null,
+            "temperature_max_c": null, "humidity_max": null}}
+
+Приклад відповіді з помилкою для заголовка Accept-Language: en:
+
+GET /api/v1/drugs/barcode/0000000000000   ->   404 Not Found
+{"error": {"code": "not_found", "message": "Drug not found"}}
+
+3.5 Взаємодія серверної частини з базою даних
+
+Сесія бази даних створюється на кожен HTTP-запит залежністю get_session (лістинг 1). Фабрика сесій налаштована без автоматичного скидання змін (autoflush=False) і без «протухання» об’єктів після фіксації, тому після commit сервіс може повернути об’єкт без додаткового запиту. Пул з’єднань перевіряє з’єднання перед використанням (pool_pre_ping).
+
+Лістинг 1 – Створення рушія та сесії бази даних
+  1  from collections.abc import Iterator
+  2  from functools import lru_cache
+  3  
+  4  from sqlalchemy import Engine, create_engine
+  5  from sqlalchemy.orm import Session, sessionmaker
+  6  
+  7  from app.core.config import get_settings
+  8  
+  9  
+ 10  def build_engine(url: str) -> Engine:
+ 11      settings = get_settings()
+ 12      return create_engine(
+ 13          url,
+ 14          echo=settings.db_echo,
+ 15          pool_pre_ping=True,
+ 16          pool_size=settings.db_pool_size,
+ 17          max_overflow=settings.db_max_overflow,
+ 18      )
+ 19  
+ 20  
+ 21  def build_session_factory(engine: Engine) -> sessionmaker[Session]:
+ 22      return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+ 23  
+ 24  
+ 25  @lru_cache
+ 26  def get_engine() -> Engine:
+ 27      return build_engine(get_settings().database_url)
+ 28  
+ 29  
+ 30  @lru_cache
+ 31  def get_session_factory() -> sessionmaker[Session]:
+ 32      return build_session_factory(get_engine())
+ 33  
+ 34  
+ 35  def get_session() -> Iterator[Session]:
+ 36      session = get_session_factory()()
+ 37      try:
+ 38          yield session
+ 39      except Exception:
+ 40          session.rollback()
+ 41          raise
+ 42      finally:
+ 43          session.close()
+
+Базові класи репозиторіїв містять спільні операції та пагінацію з підрахунком загальної кількості записів. Клас OwnedRepository обмежує вибірку записами поточного власника.
+
+Лістинг 2 – Базові репозиторії та фільтрація за власником
+  1  class SQLAlchemyRepository[ModelT: Base]:
+  2      model: ClassVar[type[Any]]
+  3  
+  4      def __init__(self, session: Session) -> None:
+  5          self._session = session
+  6  
+  7      def get(self, entity_id: Any) -> ModelT | None:
+  8          return self._session.get(self.model, entity_id)
+  9  
+ 10      def add(self, entity: ModelT) -> ModelT:
+ 11          self._session.add(entity)
+ 12          self._session.flush()
+ 13          return entity
+ 14  
+ 15      def delete(self, entity: ModelT) -> None:
+ 16          self._session.delete(entity)
+ 17          self._session.flush()
+ 18  
+ 19      def lock(self, entity: ModelT) -> ModelT:
+ 20          primary_key = inspect(self.model).primary_key
+ 21          identity = inspect(entity).identity or ()
+ 22          conditions = [column == value for column, value in zip(primary_key, identity, strict=True)]
+ 23          self._session.execute(select(*primary_key).where(*conditions).with_for_update())
+ 24          self._session.refresh(entity)
+ 25          return entity
+ 26  
+ 27      def _one_or_none(self, stmt: Select[Any]) -> ModelT | None:
+ 28          return self._session.scalars(stmt).unique().one_or_none()
+ 29  
+ 30      def _paginate(self, stmt: Select[Any], limit: int, offset: int) -> PageResult[ModelT]:
+ 31          count_stmt = select(func.count()).select_from(stmt.order_by(None).subquery())
+ 32          total = self._session.scalar(count_stmt) or 0
+ 33          items = self._session.scalars(stmt.limit(limit).offset(offset)).unique().all()
+ 34          return PageResult(items=items, total=total)
+ 35  
+ 36  class OwnedRepository[ModelT: Base](SQLAlchemyRepository[ModelT]):
+ 37      def get_owned(self, entity_id: uuid.UUID, owner_id: uuid.UUID) -> ModelT | None:
+ 38          stmt = select(self.model).where(self.model.id == entity_id, self.model.owner_id == owner_id)
+ 39          return self._one_or_none(stmt)
+ 40  
+ 41      def list_owned(self, owner_id: uuid.UUID, limit: int, offset: int) -> PageResult[ModelT]:
+ 42          stmt = (
+ 43              select(self.model)
+ 44              .where(self.model.owner_id == owner_id)
+ 45              .order_by(self.model.created_at.desc(), self.model.id)
+ 46          )
+ 47          return self._paginate(stmt, limit, offset)
+
+Нечіткий пошук препаратів поєднує функцію similarity розширення pg_trgm, пошук підрядка та підзапит EXISTS за діючими речовинами.
+
+Лістинг 3 – Нечіткий пошук препаратів
+  1  def search(self, query: str | None, limit: int, offset: int) -> PageResult[Drug]:
+  2      if not query:
+  3          return self._paginate(select(Drug).order_by(Drug.trade_name, Drug.id), limit, offset)
+  4  
+  5      pattern = contains_pattern(query)
+  6      name_similarity = func.similarity(Drug.trade_name, query)
+  7      substance_match = exists(
+  8          select(drug_substances.c.drug_id)
+  9          .join(ActiveSubstance, ActiveSubstance.id == drug_substances.c.substance_id)
+ 10          .where(
+ 11              drug_substances.c.drug_id == Drug.id,
+ 12              or_(
+ 13                  ActiveSubstance.inn_name.ilike(pattern, escape=Search.LIKE_ESCAPE),
+ 14                  ActiveSubstance.name_uk.ilike(pattern, escape=Search.LIKE_ESCAPE),
+ 15              ),
+ 16          )
+ 17      )
+ 18      stmt = (
+ 19          select(Drug)
+ 20          .where(
+ 21              or_(
+ 22                  name_similarity >= Search.TRIGRAM_SIMILARITY_THRESHOLD,
+ 23                  Drug.trade_name.ilike(pattern, escape=Search.LIKE_ESCAPE),
+ 24                  substance_match,
+ 25              )
+ 26          )
+ 27          .order_by(name_similarity.desc(), Drug.trade_name, Drug.id)
+ 28      )
+ 29      return self._paginate(stmt, limit, offset)
+
+Ідемпотентна пакетна вставка телеметрії виконується одним SQL-запитом INSERT … ON CONFLICT DO NOTHING RETURNING id; кількість повернених ідентифікаторів дорівнює кількості нових записів.
+
+Лістинг 4 – Пакетна вставка телеметрії без дублікатів
+  1  def insert_ignore_duplicates(self, rows: Sequence[Mapping[str, Any]]) -> int:
+  2      if not rows:
+  3          return 0
+  4      stmt = (
+  5          insert(Telemetry)
+  6          .values(list(rows))
+  7          .on_conflict_do_nothing(index_elements=[Telemetry.device_id, Telemetry.measured_at])
+  8          .returning(Telemetry.id)
+  9      )
+ 10      return len(self._session.scalars(stmt).all())
+
+Шифрування медичних полів прозоре для решти коду: тип EncryptedText шифрує значення під час запису та розшифровує під час читання.
+
+Лістинг 5 – Тип стовпця із шифруванням AES-256-GCM
+  1  from sqlalchemy import Text
+  2  from sqlalchemy.engine import Dialect
+  3  from sqlalchemy.types import TypeDecorator
+  4  
+  5  from app.core.crypto import get_field_cipher
+  6  
+  7  
+  8  class EncryptedText(TypeDecorator[str]):
+  9      impl = Text
+ 10      cache_ok = True
+ 11  
+ 12      def process_bind_param(self, value: str | None, dialect: Dialect) -> str | None:
+ 13          return None if value is None else get_field_cipher().encrypt(value)
+ 14  
+ 15      def process_result_value(self, value: str | None, dialect: Dialect) -> str | None:
+ 16          return None if value is None else get_field_cipher().decrypt(value)
+
+Сервіс прийому телеметрії зберігає пакет, оновлює стан пристрою та фіксує транзакцію.
+
+Лістинг 6 – Сервіс прийому телеметрії
+  1  def ingest(self, device: Device, batch: TelemetryBatch) -> TelemetryIngestResult:
+  2      rows = [{"device_id": device.id, **reading.model_dump()} for reading in batch.readings]
+  3      accepted = self._telemetry.insert_ignore_duplicates(rows)
+  4      device.last_seen_at = utc_now()
+  5      if batch.battery_level is not None:
+  6          device.battery_level = batch.battery_level
+  7      if batch.firmware_version is not None:
+  8          device.firmware_version = batch.firmware_version
+  9      self._commit()
+ 10      return TelemetryIngestResult(
+ 11          accepted=accepted,
+ 12          duplicates=len(rows) - accepted,
+ 13          config=DeviceConfig(measure_interval_s=device.measure_interval_s),
+ 14      )
+
+3.6 Взаємодія серверної частини з клієнтами
+
+Клієнти (мобільний застосунок, веб-панель) отримують пару токенів під час входу. Залежність get_current_user перевіряє підпис і термін дії JWT, завантажує користувача та перевіряє, що обліковий запис не заблоковано; require_admin додатково перевіряє роль. IoT-модуль автентифікується залежністю get_current_device за хешем токена пристрою.
+
+Лістинг 7 – Автентифікація користувача, адміністратора та IoT-пристрою
+  1  def get_current_user(
+  2      session: SessionDep,
+  3      tokens: TokenServiceDep,
+  4      credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)],
+  5  ) -> User:
+  6      if credentials is None:
+  7          raise AuthenticationError("not_authenticated")
+  8      payload = tokens.decode_access_token(credentials.credentials)
+  9      user = session.get(User, payload.user_id)
+ 10      if user is None:
+ 11          raise AuthenticationError("invalid_token")
+ 12      if not user.is_active:
+ 13          raise AuthenticationError("user_inactive")
+ 14      return user
+ 15  
+ 16  def require_admin(user: CurrentUser) -> User:
+ 17      if user.role is not UserRole.ADMIN:
+ 18          raise PermissionDeniedError("forbidden")
+ 19      return user
+ 20  
+ 21  def get_current_device(
+ 22      service: DeviceServiceDep,
+ 23      device_token: Annotated[str | None, Header(alias=Tokens.DEVICE_HEADER)] = None,
+ 24  ) -> Device:
+ 25      if not device_token:
+ 26          raise AuthenticationError("invalid_device_token")
+ 27      return service.authenticate(device_token)
+
+Оновлення токенів реалізує ротацію: використаний refresh-токен відкликається, а клієнт отримує нову пару.
+
+Лістинг 8 – Вхід та оновлення токенів
+  1  def login(self, data: LoginRequest, ip_address: str | None) -> TokenPair:
+  2      user = self._users.get_by_email(data.email)
+  3      password_valid = (
+  4          self._hasher.verify(user.password_hash, data.password)
+  5          if user is not None
+  6          else self._hasher.verify_absent_user(data.password)
+  7      )
+  8      if user is None or not password_valid:
+  9          raise AuthenticationError("invalid_credentials")
+ 10      if not user.is_active:
+ 11          raise AuthenticationError("user_inactive")
+ 12      if self._hasher.needs_rehash(user.password_hash):
+ 13          user.password_hash = self._hasher.hash(data.password)
+ 14      user.last_login_at = utc_now()
+ 15      tokens = self._issue_tokens(user)
+ 16      self._audit.record(AuditAction.LOGIN, "user", user.id, user.id, ip_address)
+ 17      self._commit()
+ 18      return tokens
+ 19  
+ 20  def refresh(self, raw_refresh_token: str) -> TokenPair:
+ 21      now = utc_now()
+ 22      stored = self._refresh_tokens.get_active(hash_token(raw_refresh_token), now)
+ 23      if stored is None:
+ 24          raise AuthenticationError("invalid_token")
+ 25      user = stored.user
+ 26      if not user.is_active:
+ 27          raise AuthenticationError("user_inactive")
+ 28      stored.revoked_at = now
+ 29      tokens = self._issue_tokens(user)
+ 30      self._commit()
+ 31      return tokens
+ 32  
+ 33  def _issue_tokens(self, user: User) -> TokenPair:
+ 34      raw_refresh = generate_secret_token()
+ 35      self._refresh_tokens.add(
+ 36          RefreshToken(
+ 37              user_id=user.id,
+ 38              token_hash=hash_token(raw_refresh),
+ 39              expires_at=utc_now() + self._tokens.refresh_ttl,
+ 40          )
+ 41      )
+ 42      return TokenPair(
+ 43          access_token=self._tokens.create_access_token(user.id, user.role),
+ 44          refresh_token=raw_refresh,
+ 45          token_type=Tokens.BEARER,
+ 46          expires_in=self._tokens.access_ttl_seconds,
+ 47      )
+
+Маршрутизатори лише перетворюють HTTP-запит на виклик сервісу та повертають Pydantic-схему відповіді. Приклад – маршрути реєстрації пристрою та прийому телеметрії.
+
+Лістинг 9 – Маршрути реєстрації IoT-пристрою та прийому телеметрії
+  1  @devices_router.post("", response_model=DeviceCredentials, status_code=status.HTTP_201_CREATED)
+  2  def register_device(
+  3      data: DeviceCreate, user: CurrentUser, service: DeviceServiceDep, ip: ClientIP
+  4  ) -> DeviceCredentials:
+  5      device, token = service.register(user, data, ip)
+  6      return DeviceCredentials(device=DeviceRead.model_validate(device), device_token=token)
+  7  
+  8  @telemetry_router.post("", response_model=TelemetryIngestResult)
+  9  def ingest_telemetry(
+ 10      batch: TelemetryBatch, device: CurrentDevice, service: TelemetryServiceDep
+ 11  ) -> TelemetryIngestResult:
+ 12      return service.ingest(device, batch)
+ 13  
+ 14  @telemetry_router.get("/locations/{location_id}", response_model=list[TelemetryRead])
+ 15  def get_location_telemetry(
+ 16      location_id: uuid.UUID,
+ 17      user: CurrentUser,
+ 18      service: TelemetryServiceDep,
+ 19      date_from: AwareDatetime | None = None,
+ 20      date_to: AwareDatetime | None = None,
+ 21  ) -> object:
+ 22      return service.list_for_location(user, location_id, date_from, date_to)
+
+Доменні винятки та помилки валідації перетворюються на єдиний формат відповіді з локалізованим повідомленням, а мова визначається проміжним обробником (middleware) за заголовком Accept-Language.
+
+Лістинг 10 – Обробка помилок
+  1  async def handle_app_error(_: Request, exc: Exception) -> JSONResponse:
+  2      if not isinstance(exc, AppError):
+  3          raise exc
+  4      return _error_response(exc.status_code, exc.code, translate(exc.message_key, exc.params))
+  5  
+  6  async def handle_validation_error(_: Request, exc: Exception) -> JSONResponse:
+  7      if not isinstance(exc, RequestValidationError):
+  8          raise exc
+  9      details = [
+ 10          {"location": list(error["loc"]), "message": error["msg"], "type": error["type"]}
+ 11          for error in exc.errors()
+ 12      ]
+ 13      return _error_response(
+ 14          HTTPStatus.UNPROCESSABLE_ENTITY, "validation_error", translate("validation_error"), details
+ 15      )
+ 16  
+ 17  async def handle_integrity_error(_: Request, exc: Exception) -> JSONResponse:
+ 18      if not isinstance(exc, IntegrityError):
+ 19          raise exc
+ 20      diagnostics = getattr(exc.orig, "diag", None)
+ 21      constraint = getattr(diagnostics, "constraint_name", None)
+ 22      logger.warning("Integrity error: %s (constraint: %s)", type(exc.orig).__name__, constraint)
+ 23      return _error_response(HTTPStatus.CONFLICT, "conflict", translate("conflict"))
+ 24  
+ 25  def register_error_handlers(app: FastAPI) -> None:
+ 26      app.add_exception_handler(AppError, handle_app_error)
+ 27      app.add_exception_handler(RequestValidationError, handle_validation_error)
+ 28      app.add_exception_handler(IntegrityError, handle_integrity_error)
+ 29      app.add_exception_handler(Exception, handle_unexpected_error)
+
+Лістинг 11 – Створення застосунку та визначення мови запиту
+  1  def create_app(settings: Settings | None = None) -> FastAPI:
+  2      settings = settings or get_settings()
+  3      app = FastAPI(
+  4          title=settings.app_name,
+  5          version=settings.app_version,
+  6          description=settings.app_description,
+  7          responses={status_code: {"model": ErrorResponse} for status_code in ApiDocs.ERROR_STATUSES},
+  8      )
+  9  
+ 10      app.add_middleware(
+ 11          CORSMiddleware,
+ 12          allow_origins=settings.cors_origins,
+ 13          allow_credentials=True,
+ 14          allow_methods=["*"],
+ 15          allow_headers=["*"],
+ 16      )
+ 17  
+ 18      @app.middleware("http")
+ 19      async def locale_middleware(
+ 20          request: Request, call_next: Callable[[Request], Awaitable[Response]]
+ 21      ) -> Response:
+ 22          set_locale(parse_accept_language(request.headers.get("accept-language")))
+ 23          response = await call_next(request)
+ 24          response.headers["Content-Language"] = get_locale().value
+ 25          return response
+ 26  
+ 27      register_error_handlers(app)
+ 28      app.include_router(api_router, prefix=settings.api_prefix)
+ 29  
+ 30      @app.get("/health", tags=["system"])
+ 31      def health(session: SessionDep) -> dict[str, str]:
+ 32          session.execute(text("SELECT 1"))
+ 33          return {"status": "ok", "version": settings.app_version}
+ 34  
+ 35      return app
+
+3.7 Перевірка роботи серверної частини
+
+Роботу серверної частини перевірено двома способами: автоматизованими інтеграційними тестами та вручну через Swagger UI на базі, наповненій демонстраційними даними.
+Інтеграційні тести (pytest, 101 тест) виконуються на окремій базі даних likolens_test: схема створюється на початку сесії, а після кожного тесту таблиці очищаються командою TRUNCATE. Залежність get_session підмінюється, тому HTTP-запити тестового клієнта проходять через усі шари застосунку до реальної PostgreSQL. Перелік перевірених сценаріїв наведено в таблиці 4.
+
+Таблиця 4 – Перевірені сценарії
+Модуль тестів | Перевірені сценарії | Тестів
+test_auth.py | Реєстрація зі створенням основного профілю; дублікат email (409, повідомлення uk/en); валідація пароля та часового поясу; вхід, ротація refresh-токена, вихід; неправильний пароль; доступ без токена | 6
+test_users.py | Шифрування медичних полів у БД; заборона доступу до чужого профілю; змінення налаштувань; заборона адмін-маршрутів для користувача; блокування користувача та запис аудиту; захист від самоблокування; пагінація | 7
+test_drugs.py | Права адміністратора; препарат з виробником і речовинами; пошук з помилкою; пошук за штрихкодом; дублікат штрихкоду; некоректний діапазон температур; версії інструкцій; заборона видалення препарату з аптечки | 8
+test_cabinet.py | Унікальність місць зберігання; CRUD аптечки та фільтри; чуже місце зберігання; генерація графіка прийомів, зменшення залишку, остаточний статус; перевірка дат; часові пояси; розпізнавання за штрихкодом; відхилення не-зображення | 8
+test_devices.py | Одноразова видача токена; дублікат серійного номера; ідемпотентність телеметрії; недійсний токен; перевипуск токена; вимкнений пристрій; валідація показників | 7
+test_isolation.py | Ізоляція даних користувачів: відповідь 404 на читання, змінення та видалення чужих місць зберігання, позицій аптечки, розкладів, прийомів, пристроїв, телеметрії, розпізнавань, профілів, сповіщень і тривог; відсутність чужих записів у списках | 32
+test_validation.py | Відхилення null для обов'язкових полів у PATCH (422); довге ім'я під час реєстрації; межі кількості й дози за точністю стовпців; час прийому без зміщення UTC; обмеження розміру завантаженого зображення (413); розбір заголовка Accept-Language з вагами; екранування символів % і _ у пошуку; довжина тегів протипоказань; сигнатура файлу зображення; діапазон дат; єдиний основний профіль; заміна відкладених прийомів після зміни розкладу | 33
+
+Результат запуску тестів: «101 passed in 103.27s» – усі тести пройдено успішно. Під час тестування виявлено та виправлено помилку: для пакетної вставки з ON CONFLICT драйвер повертав rowcount = −1, тому кількість прийнятих записів телеметрії обчислювалася неправильно. Підрахунок замінено на RETURNING id (лістинг 4).
+Додатково проведено рев'ю коду з незалежною перевіркою кожного зауваження на окремій тимчасовій базі даних. За його результатами виправлено такі дефекти: явне значення null у запитах PATCH для обов'язкових полів тепер відхиляється з кодом 422; вхідні дані обмежено довжиною та точністю стовпців бази даних; час прийому приймається лише як місцевий час без зміщення UTC; позначення прийому та ротація refresh-токена виконуються з блокуванням рядків (SELECT … FOR UPDATE), що усуває втрату оновлення залишку та повторне використання токена під час паралельних запитів; зображення читається не більше ніж до встановленого ліміту розміру. Паралельні сценарії перевірено окремими скриптами: після виправлення втрат оновлення та подвійного використання токена не виявлено.
+Якість коду додатково перевіряється статичним аналізатором ruff (правила pycodestyle, pyflakes, bugbear, bandit, pylint та ін.) і перевіркою типів mypy у строгому режимі; обидва інструменти не виявляють зауважень.
+Під час ручної перевірки застосовано міграцію, виконано наповнення демонстраційними даними та запущено сервер. Через Swagger UI та HTTP-клієнт перевірено: перевірку стану /health, вхід демонстраційного користувача, нечіткий пошук «ібупрофен», вміст аптечки (5 позицій), згенеровані прийоми, телеметрію холодильника за добу та локалізовану відповідь 404 англійською мовою.
+
+4 ВИСНОВКИ
+
+У ході лабораторної роботи розроблено базу даних і REST API серверної частини програмної системи LikoLens. Створено UML-діаграму прецедентів, ER-діаграму та діаграму структури бази даних. База даних PostgreSQL містить 20 таблиць з обмеженнями цілісності, індексами та GIN-індексом для нечіткого пошуку; схема керується міграціями Alembic.
+Серверну частину реалізовано на FastAPI з шаровою архітектурою (маршрутизатори, сервіси, репозиторії, ORM-моделі) та впровадженням залежностей. REST API містить 65 операцій і автоматично згенеровану специфікацію OpenAPI. Реалізовано автентифікацію JWT з ротацією refresh-токенів, хешування паролів Argon2id, шифрування медичних даних AES-256-GCM, ізоляцію даних користувачів, журнал аудиту, локалізацію повідомлень про помилки та ідемпотентний прийом телеметрії від IoT-модуля.
+Працездатність перевірено 101 автоматизованим інтеграційними тестами на окремій базі даних та вручну через Swagger UI. Отримана серверна частина є основою для реалізації бізнес-логіки в лабораторній роботі №3.
+
+ДОДАТОК А
+Відеозапис
+
+Відеозапис презентації результатів лабораторної роботи: [посилання на відео буде додано після завантаження на YouTube]
+Хронологічний опис відеозапису:
+00:00 – Вступ: тема та мета лабораторної роботи
+00:30 – Будова серверної частини та структура проєкту у VS Code
+01:30 – Модель даних: ER-діаграма, міграція Alembic, таблиці в PostgreSQL
+02:40 – Запуск сервера та специфікація API у Swagger UI
+03:10 – Реєстрація, вхід і авторизація за JWT-токеном
+04:00 – Пошук препарату (нечіткий пошук, штрихкод) та інструкція
+04:50 – Аптечка: місце зберігання, препарат, розклад і прийоми
+05:50 – IoT-модуль: реєстрація пристрою та ідемпотентний прийом телеметрії
+06:40 – Права доступу, обробка помилок і локалізація повідомлень
+07:20 – Запуск автоматизованих тестів pytest
+08:00 – Висновки
+
+ДОДАТОК Б
+Програмний код
+
+Повний програмний код серверної частини розміщено в GitHub-репозиторії: https://github.com/NureYaroshenkoRostyslav/arkpz-pzpi-24-5-yaroshenko-rostyslav/tree/main/Task2. Нижче наведено основні файли.
+
+Лістинг 12 – Модуль констант (app/core/constants.py)
+  1  from decimal import Decimal
+  2  from http import HTTPStatus
+  3  from typing import Final
+  4  
+  5  from app.core.enums import IntakeStatus, Locale
+  6  
+  7  
+  8  class FieldLength:
+  9      EMAIL: Final = 255
+ 10      PASSWORD_HASH: Final = 255
+ 11      PERSON_NAME: Final = 120
+ 12      SHORT_NAME: Final = 80
+ 13      TITLE: Final = 200
+ 14      TIMEZONE: Final = 64
+ 15      ENUM: Final = 20
+ 16      LOCALE: Final = 5
+ 17      TOKEN_HASH: Final = 64
+ 18      BARCODE: Final = 13
+ 19      REGISTRATION_NUMBER: Final = 50
+ 20      DOSAGE_FORM: Final = 100
+ 21      STRENGTH: Final = 100
+ 22      COUNTRY: Final = 100
+ 23      URL: Final = 500
+ 24      NOTE: Final = 500
+ 25      TAG: Final = 50
+ 26      UNIT: Final = 20
+ 27      SERIAL_NUMBER: Final = 32
+ 28      FIRMWARE_VERSION: Final = 20
+ 29      ALERT_MESSAGE: Final = 300
+ 30      NOTIFICATION_KIND: Final = 50
+ 31      AUDIT_ACTION: Final = 100
+ 32      AUDIT_ENTITY: Final = 50
+ 33      ENTITY_ID: Final = 64
+ 34      IP_ADDRESS: Final = 45
+ 35      SETTING_KEY: Final = 100
+ 36  
+ 37  
+ 38  class Validation:
+ 39      PASSWORD_MIN_LENGTH: Final = 8
+ 40      PASSWORD_MAX_LENGTH: Final = 128
+ 41      WEIGHT_MAX_KG: Final = 500
+ 42      TEMPERATURE_MIN_C: Final = -50
+ 43      TEMPERATURE_MAX_C: Final = 80
+ 44      PERCENT_MIN: Final = 0
+ 45      PERCENT_MAX: Final = 100
+ 46      LIGHT_MAX_LUX: Final = 200_000
+ 47      MEASURE_INTERVAL_MIN_S: Final = 10
+ 48      MEASURE_INTERVAL_MAX_S: Final = 3600
+ 49      DEFAULT_MEASURE_INTERVAL_S: Final = 60
+ 50      TELEMETRY_BATCH_MAX: Final = 500
+ 51      INTAKE_TIMES_MAX: Final = 12
+ 52      BARCODE_PATTERN: Final = r"^\d{8}$|^\d{13}$"
+ 53  
+ 54  
+ 55  class Amount:
+ 56      QUANTITY_DIGITS: Final = 8
+ 57      DOSE_DIGITS: Final = 6
+ 58      DECIMAL_PLACES: Final = 2
+ 59  
+ 60  
+ 61  class Pagination:
+ 62      DEFAULT_LIMIT: Final = 20
+ 63      MAX_LIMIT: Final = 100
+ 64      TELEMETRY_MAX_POINTS: Final = 5000
+ 65  
+ 66  
+ 67  class ApiDocs:
+ 68      ERROR_STATUSES: Final = (
+ 69          HTTPStatus.BAD_REQUEST,
+ 70          HTTPStatus.UNAUTHORIZED,
+ 71          HTTPStatus.FORBIDDEN,
+ 72          HTTPStatus.NOT_FOUND,
+ 73          HTTPStatus.CONFLICT,
+ 74          HTTPStatus.UNPROCESSABLE_ENTITY,
+ 75      )
+ 76  
+ 77  
+ 78  class Search:
+ 79      TRIGRAM_SIMILARITY_THRESHOLD: Final = 0.2
+ 80      LIKE_ESCAPE: Final = "\\"
+ 81  
+ 82  
+ 83  class Crypto:
+ 84      AES_KEY_BYTES: Final = 32
+ 85      GCM_NONCE_BYTES: Final = 12
+ 86      SECRET_TOKEN_BYTES: Final = 32
+ 87      JWT_SECRET_MIN_LENGTH: Final = 32
+ 88  
+ 89  
+ 90  class Tokens:
+ 91      ACCESS_TYPE: Final = "access"
+ 92      BEARER: Final = "bearer"
+ 93      DEVICE_HEADER: Final = "X-Device-Token"
+ 94  
+ 95  
+ 96  class Uploads:
+ 97      EXTENSIONS: Final = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+ 98      ALLOWED_IMAGE_TYPES: Final = frozenset(EXTENSIONS)
+ 99      SIGNATURES: Final[dict[str, tuple[tuple[int, bytes], ...]]] = {
+100          "image/jpeg": ((0, b"\xff\xd8\xff"),),
+101          "image/png": ((0, b"\x89PNG\r\n\x1a\n"),),
+102          "image/webp": ((0, b"RIFF"), (8, b"WEBP")),
+103      }
+104      BYTES_IN_MB: Final = 1024 * 1024
+105  
+106  
+107  class RecognitionRules:
+108      EXACT_MATCH_CONFIDENCE: Final = Decimal("1.000")
+109  
+110  
+111  class IntakeRules:
+112      FINAL_STATUSES: Final = frozenset({IntakeStatus.TAKEN, IntakeStatus.MISSED})
+113      USER_SETTABLE_STATUSES: Final = frozenset({IntakeStatus.TAKEN, IntakeStatus.SNOOZED, IntakeStatus.MISSED})
+114  
+115  
+116  class Defaults:
+117      TIMEZONE: Final = "Europe/Kyiv"
+118      LOCALE: Final = Locale.UK
+119  
+120  
+121  class AuditAction:
+122      REGISTER: Final = "auth.register"
+123      LOGIN: Final = "auth.login"
+124      LOGOUT: Final = "auth.logout"
+125      USER_UPDATE: Final = "admin.user_update"
+126      USER_DELETE: Final = "admin.user_delete"
+127      DRUG_CREATE: Final = "admin.drug_create"
+128      DRUG_UPDATE: Final = "admin.drug_update"
+129      DRUG_DELETE: Final = "admin.drug_delete"
+130      INSTRUCTION_CREATE: Final = "admin.instruction_create"
+131      DEVICE_REGISTER: Final = "device.register"
+132      DEVICE_TOKEN_ROTATE: Final = "device.token_rotate"
+
+Лістинг 13 – ORM-моделі аптечки та розкладу (app/models/cabinet.py)
+  1  import uuid
+  2  from datetime import date, datetime, time
+  3  from decimal import Decimal
+  4  from typing import Any
+  5  
+  6  from sqlalchemy import (
+  7      Boolean,
+  8      CheckConstraint,
+  9      Date,
+ 10      DateTime,
+ 11      ForeignKey,
+ 12      Numeric,
+ 13      SmallInteger,
+ 14      String,
+ 15      Text,
+ 16      Time,
+ 17      UniqueConstraint,
+ 18  )
+ 19  from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+ 20  from sqlalchemy.orm import Mapped, mapped_column, relationship
+ 21  
+ 22  from app.core.constants import Amount, FieldLength
+ 23  from app.core.enums import CabinetItemStatus, IntakeStatus, LocationKind, RecognitionStatus
+ 24  from app.db.base import Base, CreatedAtMixin, TimestampMixin, UUIDPrimaryKeyMixin, str_enum
+ 25  from app.models.drug import Drug
+ 26  
+ 27  
+ 28  class Recognition(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+ 29      __tablename__ = "recognitions"
+ 30  
+ 31      user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+ 32      image_path: Mapped[str] = mapped_column(String(FieldLength.URL))
+ 33      status: Mapped[RecognitionStatus] = mapped_column(
+ 34          str_enum(RecognitionStatus), default=RecognitionStatus.PENDING
+ 35      )
+ 36      barcode: Mapped[str | None] = mapped_column(String(FieldLength.BARCODE))
+ 37      ocr_text: Mapped[str | None] = mapped_column(Text)
+ 38      matched_drug_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("drugs.id", ondelete="SET NULL"))
+ 39      confidence: Mapped[Decimal | None] = mapped_column(Numeric(4, 3))
+ 40      candidates: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+ 41      is_confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
+ 42  
+ 43      matched_drug: Mapped[Drug | None] = relationship(lazy="joined")
+ 44  
+ 45  
+ 46  class StorageLocation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+ 47      __tablename__ = "storage_locations"
+ 48      __table_args__ = (UniqueConstraint("owner_id", "name"),)
+ 49  
+ 50      owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+ 51      name: Mapped[str] = mapped_column(String(FieldLength.SHORT_NAME))
+ 52      kind: Mapped[LocationKind] = mapped_column(str_enum(LocationKind), default=LocationKind.CABINET)
+ 53  
+ 54  
+ 55  class CabinetItem(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+ 56      __tablename__ = "cabinet_items"
+ 57      __table_args__ = (CheckConstraint("quantity >= 0", name="quantity_non_negative"),)
+ 58  
+ 59      owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+ 60      profile_id: Mapped[uuid.UUID | None] = mapped_column(
+ 61          ForeignKey("health_profiles.id", ondelete="SET NULL")
+ 62      )
+ 63      drug_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("drugs.id", ondelete="RESTRICT"), index=True)
+ 64      location_id: Mapped[uuid.UUID | None] = mapped_column(
+ 65          ForeignKey("storage_locations.id", ondelete="SET NULL"), index=True
+ 66      )
+ 67      quantity: Mapped[Decimal] = mapped_column(Numeric(Amount.QUANTITY_DIGITS, Amount.DECIMAL_PLACES))
+ 68      unit: Mapped[str] = mapped_column(String(FieldLength.UNIT))
+ 69      expiry_date: Mapped[date] = mapped_column(Date, index=True)
+ 70      opened_at: Mapped[date | None] = mapped_column(Date)
+ 71      note: Mapped[str | None] = mapped_column(String(FieldLength.NOTE))
+ 72      status: Mapped[CabinetItemStatus] = mapped_column(
+ 73          str_enum(CabinetItemStatus), default=CabinetItemStatus.ACTIVE
+ 74      )
+ 75  
+ 76      drug: Mapped[Drug] = relationship(lazy="joined")
+ 77      location: Mapped[StorageLocation | None] = relationship(lazy="joined")
+ 78      schedules: Mapped[list["Schedule"]] = relationship(
+ 79          back_populates="cabinet_item", cascade="all, delete-orphan"
+ 80      )
+ 81  
+ 82  
+ 83  class Schedule(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+ 84      __tablename__ = "schedules"
+ 85      __table_args__ = (
+ 86          CheckConstraint("end_date IS NULL OR end_date >= start_date", name="date_range"),
+ 87          CheckConstraint("dose_amount > 0", name="dose_positive"),
+ 88      )
+ 89  
+ 90      cabinet_item_id: Mapped[uuid.UUID] = mapped_column(
+ 91          ForeignKey("cabinet_items.id", ondelete="CASCADE"), index=True
+ 92      )
+ 93      profile_id: Mapped[uuid.UUID | None] = mapped_column(
+ 94          ForeignKey("health_profiles.id", ondelete="SET NULL")
+ 95      )
+ 96      dose_amount: Mapped[Decimal] = mapped_column(Numeric(Amount.DOSE_DIGITS, Amount.DECIMAL_PLACES))
+ 97      dose_unit: Mapped[str] = mapped_column(String(FieldLength.UNIT))
+ 98      intake_times: Mapped[list[time]] = mapped_column(ARRAY(Time))
+ 99      start_date: Mapped[date] = mapped_column(Date)
+100      end_date: Mapped[date | None] = mapped_column(Date)
+101      is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+102  
+103      cabinet_item: Mapped[CabinetItem] = relationship(back_populates="schedules", lazy="joined")
+104      intakes: Mapped[list["Intake"]] = relationship(
+105          back_populates="schedule", cascade="all, delete-orphan", order_by="Intake.planned_at"
+106      )
+107  
+108  
+109  class Intake(UUIDPrimaryKeyMixin, CreatedAtMixin, Base):
+110      __tablename__ = "intakes"
+111      __table_args__ = (UniqueConstraint("schedule_id", "planned_at"),)
+112  
+113      schedule_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("schedules.id", ondelete="CASCADE"), index=True)
+114      planned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+115      status: Mapped[IntakeStatus] = mapped_column(str_enum(IntakeStatus), default=IntakeStatus.PLANNED)
+116      taken_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+117      snooze_count: Mapped[int] = mapped_column(SmallInteger, default=0)
+118  
+119      schedule: Mapped[Schedule] = relationship(back_populates="intakes")
+
+Лістинг 14 – Репозиторії аптечки та розкладу (app/repositories/cabinet.py)
+  1  import uuid
+  2  from collections.abc import Sequence
+  3  from datetime import date, datetime
+  4  
+  5  from sqlalchemy import delete, select
+  6  from sqlalchemy.dialects.postgresql import insert
+  7  
+  8  from app.core.constants import IntakeRules
+  9  from app.core.enums import CabinetItemStatus, IntakeStatus
+ 10  from app.models import CabinetItem, Intake, Recognition, Schedule, StorageLocation
+ 11  from app.repositories.base import OwnedRepository, PageResult, SQLAlchemyRepository
+ 12  
+ 13  
+ 14  class StorageLocationRepository(OwnedRepository[StorageLocation]):
+ 15      model = StorageLocation
+ 16  
+ 17      def get_by_name(self, owner_id: uuid.UUID, name: str) -> StorageLocation | None:
+ 18          stmt = select(StorageLocation).where(
+ 19              StorageLocation.owner_id == owner_id, StorageLocation.name == name
+ 20          )
+ 21          return self._session.scalar(stmt)
+ 22  
+ 23  
+ 24  class CabinetItemRepository(OwnedRepository[CabinetItem]):
+ 25      model = CabinetItem
+ 26  
+ 27      def search(
+ 28          self,
+ 29          owner_id: uuid.UUID,
+ 30          status: CabinetItemStatus | None,
+ 31          location_id: uuid.UUID | None,
+ 32          expires_before: date | None,
+ 33          limit: int,
+ 34          offset: int,
+ 35      ) -> PageResult[CabinetItem]:
+ 36          stmt = (
+ 37              select(CabinetItem)
+ 38              .where(CabinetItem.owner_id == owner_id)
+ 39              .order_by(CabinetItem.expiry_date, CabinetItem.created_at, CabinetItem.id)
+ 40          )
+ 41          if status is not None:
+ 42              stmt = stmt.where(CabinetItem.status == status)
+ 43          if location_id is not None:
+ 44              stmt = stmt.where(CabinetItem.location_id == location_id)
+ 45          if expires_before is not None:
+ 46              stmt = stmt.where(CabinetItem.expiry_date <= expires_before)
+ 47          return self._paginate(stmt, limit, offset)
+ 48  
+ 49  
+ 50  class ScheduleRepository(SQLAlchemyRepository[Schedule]):
+ 51      model = Schedule
+ 52  
+ 53      def get_owned(self, schedule_id: uuid.UUID, owner_id: uuid.UUID) -> Schedule | None:
+ 54          stmt = (
+ 55              select(Schedule)
+ 56              .join(CabinetItem, CabinetItem.id == Schedule.cabinet_item_id)
+ 57              .where(Schedule.id == schedule_id, CabinetItem.owner_id == owner_id)
+ 58          )
+ 59          return self._one_or_none(stmt)
+ 60  
+ 61      def list_owned(
+ 62          self, owner_id: uuid.UUID, active_only: bool, limit: int, offset: int
+ 63      ) -> PageResult[Schedule]:
+ 64          stmt = (
+ 65              select(Schedule)
+ 66              .join(CabinetItem, CabinetItem.id == Schedule.cabinet_item_id)
+ 67              .where(CabinetItem.owner_id == owner_id)
+ 68              .order_by(Schedule.start_date.desc(), Schedule.created_at.desc(), Schedule.id)
+ 69          )
+ 70          if active_only:
+ 71              stmt = stmt.where(Schedule.is_active.is_(True))
+ 72          return self._paginate(stmt, limit, offset)
+ 73  
+ 74  
+ 75  class IntakeRepository(SQLAlchemyRepository[Intake]):
+ 76      model = Intake
+ 77  
+ 78      def add_planned(self, schedule_id: uuid.UUID, planned_times: Sequence[datetime]) -> int:
+ 79          if not planned_times:
+ 80              return 0
+ 81          rows = [
+ 82              {
+ 83                  "id": uuid.uuid4(),
+ 84                  "schedule_id": schedule_id,
+ 85                  "planned_at": moment,
+ 86                  "status": IntakeStatus.PLANNED.value,
+ 87                  "snooze_count": 0,
+ 88              }
+ 89              for moment in planned_times
+ 90          ]
+ 91          stmt = (
+ 92              insert(Intake)
+ 93              .values(rows)
+ 94              .on_conflict_do_nothing(index_elements=[Intake.schedule_id, Intake.planned_at])
+ 95              .returning(Intake.id)
+ 96          )
+ 97          return len(self._session.scalars(stmt).all())
+ 98  
+ 99      def delete_pending_after(self, schedule_id: uuid.UUID, moment: datetime) -> None:
+100          self._session.execute(
+101              delete(Intake).where(
+102                  Intake.schedule_id == schedule_id,
+103                  Intake.planned_at > moment,
+104                  Intake.status.not_in(IntakeRules.FINAL_STATUSES),
+105              )
+106          )
+107  
+108      def get_owned(self, intake_id: uuid.UUID, owner_id: uuid.UUID) -> Intake | None:
+109          stmt = (
+110              select(Intake)
+111              .join(Schedule, Schedule.id == Intake.schedule_id)
+112              .join(CabinetItem, CabinetItem.id == Schedule.cabinet_item_id)
+113              .where(Intake.id == intake_id, CabinetItem.owner_id == owner_id)
+114          )
+115          return self._one_or_none(stmt)
+116  
+117      def list_owned(
+118          self,
+119          owner_id: uuid.UUID,
+120          date_from: datetime,
+121          date_to: datetime,
+122          status: IntakeStatus | None,
+123          limit: int,
+124          offset: int,
+125      ) -> PageResult[Intake]:
+126          stmt = (
+127              select(Intake)
+128              .join(Schedule, Schedule.id == Intake.schedule_id)
+129              .join(CabinetItem, CabinetItem.id == Schedule.cabinet_item_id)
+130              .where(
+131                  CabinetItem.owner_id == owner_id,
+132                  Intake.planned_at >= date_from,
+133                  Intake.planned_at < date_to,
+134              )
+135              .order_by(Intake.planned_at, Intake.id)
+136          )
+137          if status is not None:
+138              stmt = stmt.where(Intake.status == status)
+139          return self._paginate(stmt, limit, offset)
+140  
+141  
+142  class RecognitionRepository(SQLAlchemyRepository[Recognition]):
+143      model = Recognition
+144  
+145      def get_owned(self, recognition_id: uuid.UUID, user_id: uuid.UUID) -> Recognition | None:
+146          stmt = select(Recognition).where(Recognition.id == recognition_id, Recognition.user_id == user_id)
+147          return self._one_or_none(stmt)
+148  
+149      def list_owned(self, user_id: uuid.UUID, limit: int, offset: int) -> PageResult[Recognition]:
+150          stmt = (
+151              select(Recognition)
+152              .where(Recognition.user_id == user_id)
+153              .order_by(Recognition.created_at.desc(), Recognition.id)
+154          )
+155          return self._paginate(stmt, limit, offset)
+
+Лістинг 15 – Сервіс розкладу прийому (app/services/schedules.py)
+  1  import uuid
+  2  from collections.abc import Sequence
+  3  from datetime import UTC, date, datetime, time, timedelta
+  4  from decimal import Decimal
+  5  from zoneinfo import ZoneInfo
+  6  
+  7  from sqlalchemy.orm import Session
+  8  
+  9  from app.core.clock import utc_now
+ 10  from app.core.config import Settings
+ 11  from app.core.constants import IntakeRules
+ 12  from app.core.enums import IntakeStatus
+ 13  from app.core.exceptions import DomainValidationError, NotFoundError
+ 14  from app.models import Intake, Schedule, User
+ 15  from app.repositories.base import PageResult
+ 16  from app.repositories.cabinet import CabinetItemRepository, IntakeRepository, ScheduleRepository
+ 17  from app.repositories.users import HealthProfileRepository
+ 18  from app.schemas.cabinet import ScheduleCreate, ScheduleUpdate
+ 19  from app.services.base import BaseService
+ 20  
+ 21  
+ 22  def build_intake_moments(
+ 23      intake_times: Sequence[time],
+ 24      start_date: date,
+ 25      end_date: date | None,
+ 26      timezone: str,
+ 27      now: datetime,
+ 28      horizon_days: int,
+ 29  ) -> list[datetime]:
+ 30      zone = ZoneInfo(timezone)
+ 31      today_local = now.astimezone(zone).date()
+ 32      first_day = max(start_date, today_local)
+ 33      last_day = today_local + timedelta(days=horizon_days)
+ 34      if end_date is not None:
+ 35          last_day = min(last_day, end_date)
+ 36  
+ 37      moments: list[datetime] = []
+ 38      day = first_day
+ 39      while day <= last_day:
+ 40          for moment_time in intake_times:
+ 41              moment = datetime.combine(day, moment_time, tzinfo=zone).astimezone(UTC)
+ 42              if moment > now:
+ 43                  moments.append(moment)
+ 44          day += timedelta(days=1)
+ 45      return moments
+ 46  
+ 47  
+ 48  class ScheduleService(BaseService):
+ 49      def __init__(self, session: Session, settings: Settings) -> None:
+ 50          super().__init__(session)
+ 51          self._schedules = ScheduleRepository(session)
+ 52          self._intakes = IntakeRepository(session)
+ 53          self._items = CabinetItemRepository(session)
+ 54          self._profiles = HealthProfileRepository(session)
+ 55          self._horizon_days = settings.schedule_horizon_days
+ 56  
+ 57      def list(self, owner: User, active_only: bool, limit: int, offset: int) -> PageResult[Schedule]:
+ 58          return self._schedules.list_owned(owner.id, active_only, limit, offset)
+ 59  
+ 60      def get(self, owner: User, schedule_id: uuid.UUID) -> Schedule:
+ 61          schedule = self._schedules.get_owned(schedule_id, owner.id)
+ 62          if schedule is None:
+ 63              raise NotFoundError("schedule")
+ 64          return schedule
+ 65  
+ 66      def create(self, owner: User, data: ScheduleCreate) -> Schedule:
+ 67          if self._items.get_owned(data.cabinet_item_id, owner.id) is None:
+ 68              raise NotFoundError("cabinet_item")
+ 69          if data.profile_id is not None and self._profiles.get_owned(data.profile_id, owner.id) is None:
+ 70              raise NotFoundError("health_profile")
+ 71          schedule = self._schedules.add(Schedule(**data.model_dump()))
+ 72          self._plan_intakes(owner, schedule)
+ 73          self._commit()
+ 74          return schedule
+ 75  
+ 76      def update(self, owner: User, schedule_id: uuid.UUID, data: ScheduleUpdate) -> Schedule:
+ 77          schedule = self.get(owner, schedule_id)
+ 78          self._apply_changes(schedule, data)
+ 79          if schedule.end_date is not None and schedule.end_date < schedule.start_date:
+ 80              raise DomainValidationError("invalid_date_range")
+ 81          if data.intake_times is not None:
+ 82              schedule.intake_times = sorted(set(data.intake_times))
+ 83          self._intakes.delete_pending_after(schedule.id, utc_now())
+ 84          if schedule.is_active:
+ 85              self._plan_intakes(owner, schedule)
+ 86          self._commit()
+ 87          return self._refresh(schedule)
+ 88  
+ 89      def delete(self, owner: User, schedule_id: uuid.UUID) -> None:
+ 90          self._schedules.delete(self.get(owner, schedule_id))
+ 91          self._commit()
+ 92  
+ 93      def list_intakes(
+ 94          self,
+ 95          owner: User,
+ 96          date_from: datetime | None,
+ 97          date_to: datetime | None,
+ 98          status: IntakeStatus | None,
+ 99          limit: int,
+100          offset: int,
+101      ) -> PageResult[Intake]:
+102          start = date_from or utc_now() - timedelta(days=1)
+103          end = date_to or start + timedelta(days=self._horizon_days)
+104          if start > end:
+105              raise DomainValidationError("invalid_date_range")
+106          return self._intakes.list_owned(owner.id, start, end, status, limit, offset)
+107  
+108      def set_intake_status(self, owner: User, intake_id: uuid.UUID, status: IntakeStatus) -> Intake:
+109          intake = self._intakes.get_owned(intake_id, owner.id)
+110          if intake is None:
+111              raise NotFoundError("intake")
+112          self._intakes.lock(intake)
+113          if intake.status in IntakeRules.FINAL_STATUSES:
+114              raise DomainValidationError("intake_already_final")
+115          if status not in IntakeRules.USER_SETTABLE_STATUSES:
+116              raise DomainValidationError("invalid_intake_status")
+117  
+118          intake.status = status
+119          if status is IntakeStatus.SNOOZED:
+120              intake.snooze_count += 1
+121          elif status is IntakeStatus.TAKEN:
+122              intake.taken_at = utc_now()
+123              item = self._items.lock(intake.schedule.cabinet_item)
+124              item.quantity = max(item.quantity - intake.schedule.dose_amount, Decimal(0))
+125          self._commit()
+126          return intake
+127  
+128      def _plan_intakes(self, owner: User, schedule: Schedule) -> None:
+129          moments = build_intake_moments(
+130              schedule.intake_times,
+131              schedule.start_date,
+132              schedule.end_date,
+133              owner.timezone,
+134              utc_now(),
+135              self._horizon_days,
+136          )
+137          self._intakes.add_planned(schedule.id, moments)
+
+Лістинг 16 – Маршрути довідника препаратів (app/api/v1/drugs.py)
+  1  import uuid
+  2  from typing import Annotated
+  3  
+  4  from fastapi import APIRouter, Path, Query, status
+  5  
+  6  from app.api.deps import AdminUser, ClientIP, CurrentUser, DrugServiceDep, PageDep
+  7  from app.api.pagination import to_page
+  8  from app.core.constants import FieldLength, Validation
+  9  from app.core.enums import Locale
+ 10  from app.core.i18n import get_locale
+ 11  from app.schemas.common import Page
+ 12  from app.schemas.drugs import (
+ 13      DrugCreate,
+ 14      DrugRead,
+ 15      DrugUpdate,
+ 16      InstructionCreate,
+ 17      InstructionRead,
+ 18      ManufacturerCreate,
+ 19      ManufacturerRead,
+ 20      SubstanceCreate,
+ 21      SubstanceRead,
+ 22  )
+ 23  
+ 24  router = APIRouter(prefix="/drugs", tags=["drugs"])
+ 25  reference_router = APIRouter(tags=["drugs"])
+ 26  
+ 27  
+ 28  @router.get("", response_model=Page[DrugRead])
+ 29  def search_drugs(
+ 30      _: CurrentUser,
+ 31      service: DrugServiceDep,
+ 32      page: PageDep,
+ 33      q: Annotated[str | None, Query(max_length=FieldLength.TITLE)] = None,
+ 34  ) -> object:
+ 35      return to_page(service.search(q, page.limit, page.offset), page, DrugRead)
+ 36  
+ 37  
+ 38  @router.get("/barcode/{barcode}", response_model=DrugRead)
+ 39  def get_drug_by_barcode(
+ 40      barcode: Annotated[str, Path(pattern=Validation.BARCODE_PATTERN)],
+ 41      _: CurrentUser,
+ 42      service: DrugServiceDep,
+ 43  ) -> object:
+ 44      return service.get_by_barcode(barcode)
+ 45  
+ 46  
+ 47  @router.get("/{drug_id}", response_model=DrugRead)
+ 48  def get_drug(drug_id: uuid.UUID, _: CurrentUser, service: DrugServiceDep) -> object:
+ 49      return service.get(drug_id)
+ 50  
+ 51  
+ 52  @router.post("", response_model=DrugRead, status_code=status.HTTP_201_CREATED)
+ 53  def create_drug(data: DrugCreate, admin: AdminUser, service: DrugServiceDep, ip: ClientIP) -> object:
+ 54      return service.create(admin, data, ip)
+ 55  
+ 56  
+ 57  @router.patch("/{drug_id}", response_model=DrugRead)
+ 58  def update_drug(
+ 59      drug_id: uuid.UUID, data: DrugUpdate, admin: AdminUser, service: DrugServiceDep, ip: ClientIP
+ 60  ) -> object:
+ 61      return service.update(admin, drug_id, data, ip)
+ 62  
+ 63  
+ 64  @router.delete("/{drug_id}", status_code=status.HTTP_204_NO_CONTENT)
+ 65  def delete_drug(drug_id: uuid.UUID, admin: AdminUser, service: DrugServiceDep, ip: ClientIP) -> None:
+ 66      service.delete(admin, drug_id, ip)
+ 67  
+ 68  
+ 69  @router.get("/{drug_id}/instruction", response_model=InstructionRead)
+ 70  def get_instruction(
+ 71      drug_id: uuid.UUID,
+ 72      _: CurrentUser,
+ 73      service: DrugServiceDep,
+ 74      language: Locale | None = None,
+ 75  ) -> object:
+ 76      return service.get_instruction(drug_id, language or get_locale())
+ 77  
+ 78  
+ 79  @router.post("/{drug_id}/instructions", response_model=InstructionRead, status_code=status.HTTP_201_CREATED)
+ 80  def add_instruction(
+ 81      drug_id: uuid.UUID,
+ 82      data: InstructionCreate,
+ 83      admin: AdminUser,
+ 84      service: DrugServiceDep,
+ 85      ip: ClientIP,
+ 86  ) -> object:
+ 87      return service.add_instruction(admin, drug_id, data, ip)
+ 88  
+ 89  
+ 90  @reference_router.get("/manufacturers", response_model=list[ManufacturerRead])
+ 91  def list_manufacturers(_: CurrentUser, service: DrugServiceDep) -> object:
+ 92      return service.list_manufacturers()
+ 93  
+ 94  
+ 95  @reference_router.post("/manufacturers", response_model=ManufacturerRead, status_code=status.HTTP_201_CREATED)
+ 96  def create_manufacturer(data: ManufacturerCreate, _: AdminUser, service: DrugServiceDep) -> object:
+ 97      return service.create_manufacturer(data)
+ 98  
+ 99  
+100  @reference_router.get("/substances", response_model=list[SubstanceRead])
+101  def list_substances(_: CurrentUser, service: DrugServiceDep) -> object:
+102      return service.list_substances()
+103  
+104  
+105  @reference_router.post("/substances", response_model=SubstanceRead, status_code=status.HTTP_201_CREATED)
+106  def create_substance(data: SubstanceCreate, _: AdminUser, service: DrugServiceDep) -> object:
+107      return service.create_substance(data)
