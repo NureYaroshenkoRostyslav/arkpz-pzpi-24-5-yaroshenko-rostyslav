@@ -6,12 +6,13 @@ from typing import Annotated, ClassVar
 from pydantic import BaseModel, Field, model_validator
 
 from app.core.constants import FieldLength, Validation
-from app.core.enums import Locale
+from app.core.enums import InstructionLevel, InstructionSection, Locale
 from app.schemas.common import ORMModel, UpdateModel
 
 Barcode = Field(None, pattern=Validation.BARCODE_PATTERN)
 Temperature = Field(None, ge=Validation.TEMPERATURE_MIN_C, le=Validation.TEMPERATURE_MAX_C)
 Percent = Field(None, ge=Validation.PERCENT_MIN, le=Validation.PERCENT_MAX)
+RoomTemperatureHours = Field(None, ge=0, le=Validation.ROOM_TEMPERATURE_HOURS_MAX)
 ContraindicationTag = Annotated[str, Field(min_length=1, max_length=FieldLength.TAG)]
 
 
@@ -38,6 +39,7 @@ class StorageRequirements(BaseModel):
     storage_temp_max: Decimal | None = Temperature
     storage_humidity_max: int | None = Percent
     protect_from_light: bool = False
+    room_temp_hours_max: int | None = RoomTemperatureHours
 
     @model_validator(mode="after")
     def check_temperature_range(self) -> "StorageRequirements":
@@ -68,6 +70,7 @@ class DrugUpdate(UpdateModel):
             "storage_temp_min",
             "storage_temp_max",
             "storage_humidity_max",
+            "room_temp_hours_max",
         }
     )
 
@@ -82,6 +85,7 @@ class DrugUpdate(UpdateModel):
     storage_temp_max: Decimal | None = Temperature
     storage_humidity_max: int | None = Percent
     protect_from_light: bool | None = None
+    room_temp_hours_max: int | None = RoomTemperatureHours
     substance_ids: list[uuid.UUID] | None = None
 
 
@@ -100,10 +104,19 @@ class DrugRead(DrugSummary):
     storage_temp_max: Decimal | None
     storage_humidity_max: int | None
     protect_from_light: bool
+    room_temp_hours_max: int | None
     manufacturer: ManufacturerRead | None
     substances: list[SubstanceRead]
     created_at: datetime
     updated_at: datetime
+
+
+class DosageRule(BaseModel):
+    text: str = Field(min_length=1)
+    min_age_years: int | None = Field(None, ge=0, le=Validation.AGE_MAX_YEARS)
+    max_age_years: int | None = Field(None, ge=0, le=Validation.AGE_MAX_YEARS)
+    min_weight_kg: Decimal | None = Field(None, ge=0, le=Validation.WEIGHT_MAX_KG)
+    max_weight_kg: Decimal | None = Field(None, ge=0, le=Validation.WEIGHT_MAX_KG)
 
 
 class InstructionCreate(BaseModel):
@@ -116,6 +129,7 @@ class InstructionCreate(BaseModel):
     interactions: str | None = None
     storage: str | None = None
     contraindication_tags: list[ContraindicationTag] = Field(default_factory=list)
+    dosage_rules: list[DosageRule] = Field(default_factory=list)
 
 
 class InstructionRead(InstructionCreate, ORMModel):
@@ -123,3 +137,33 @@ class InstructionRead(InstructionCreate, ORMModel):
     drug_id: uuid.UUID
     version: int
     created_at: datetime
+
+
+class AdaptedSection(BaseModel):
+    section: InstructionSection
+    title: str
+    items: list[str]
+    is_official_text: bool
+
+
+class HealthWarning(BaseModel):
+    tag: str
+    message: str
+
+
+class PersonalizationRead(BaseModel):
+    profile_id: uuid.UUID
+    warnings: list[HealthWarning]
+    unverified_tags: list[str]
+    dosage: list[str]
+
+
+class AdaptedInstructionRead(BaseModel):
+    drug_id: uuid.UUID
+    instruction_id: uuid.UUID
+    version: int
+    language: Locale
+    level: InstructionLevel
+    is_validated: bool
+    personalization: PersonalizationRead | None
+    sections: list[AdaptedSection]

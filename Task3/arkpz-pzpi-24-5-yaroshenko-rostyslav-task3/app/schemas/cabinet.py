@@ -127,6 +127,16 @@ class IntakeRead(ORMModel):
     status: IntakeStatus
     taken_at: datetime | None
     snooze_count: int
+    snoozed_until: datetime | None
+
+
+class AdherenceRead(BaseModel):
+    date_from: datetime
+    date_to: datetime
+    planned: int
+    taken: int
+    missed: int
+    adherence_percent: Decimal | None
 
 
 class IntakeStatusUpdate(BaseModel):

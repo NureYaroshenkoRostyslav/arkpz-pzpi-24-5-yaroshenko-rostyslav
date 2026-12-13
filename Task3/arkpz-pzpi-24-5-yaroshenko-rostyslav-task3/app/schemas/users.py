@@ -108,6 +108,7 @@ class HealthProfileUpdate(UpdateModel):
 
 class HealthProfileRead(HealthProfileBase, ORMModel):
     id: uuid.UUID
+    caregiver_id: uuid.UUID | None
     created_at: datetime
 
 
@@ -129,3 +130,23 @@ class AuditLogRead(ORMModel):
     details: dict[str, object]
     ip_address: str | None
     created_at: datetime
+
+
+class CaregiverAssign(BaseModel):
+    email: EmailStr
+
+
+class AccountDelete(BaseModel):
+    password: str = Field(min_length=1, max_length=Validation.PASSWORD_MAX_LENGTH)
+
+
+class UsageCounter(BaseModel):
+    used: int
+    limit: int | None
+
+
+class PlanUsage(BaseModel):
+    plan: SubscriptionPlan
+    recognitions_per_month: UsageCounter
+    scheduled_drugs: UsageCounter
+    devices: UsageCounter
