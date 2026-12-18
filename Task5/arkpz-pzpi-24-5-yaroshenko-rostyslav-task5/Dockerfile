@@ -22,7 +22,8 @@ COPY alembic ./alembic
 COPY app ./app
 COPY scripts ./scripts
 
-RUN mkdir uploads backups && chown likolens:likolens uploads backups
+RUN mkdir -p uploads backups broker/certs broker/conf.d \
+    && chown -R likolens:likolens uploads backups broker
 
 USER likolens
 
@@ -31,4 +32,4 @@ EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]

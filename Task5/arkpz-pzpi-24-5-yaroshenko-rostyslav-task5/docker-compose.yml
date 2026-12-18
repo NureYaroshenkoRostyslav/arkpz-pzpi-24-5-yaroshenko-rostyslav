@@ -1,17 +1,44 @@
-name: likolens-lab4
+name: likolens
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+x-background-health: &background-health
+  interval: 30s
+  timeout: 10s
+  retries: 3
+  start_period: 60s
+  start_interval: 2s
 
 x-app: &app
   build: .
-  image: likolens-api-lab4
+  image: likolens-api:0.5.0
   env_file: .env
   environment:
     DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:?set POSTGRES_DB in .env}
-    MQTT_HOST: ${MQTT_HOST:-mosquitto}
-    MQTT_PORT: ${MQTT_PORT:-1883}
-    MQTT_TLS: ${MQTT_TLS:-false}
+    MQTT_HOST: mosquitto
+    MQTT_PORT: 1883
+    MQTT_TLS: "false"
+    MQTT_USERNAME: &gateway-user likolens-gateway
+    MQTT_PASSWORD: ${MQTT_GATEWAY_PASSWORD:?set MQTT_GATEWAY_PASSWORD in .env}
+  logging: *logging
   depends_on:
     db:
       condition: service_healthy
+
+x-service: &service
+  <<: *app
+  depends_on:
+    db:
+      condition: service_healthy
+    migrate:
+      condition: service_completed_successfully
+    mosquitto:
+      condition: service_healthy
+  restart: unless-stopped
 
 services:
   db:
@@ -27,6 +54,8 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    logging: *logging
+    restart: unless-stopped
 
   migrate:
     <<: *app
@@ -34,59 +63,103 @@ services:
     restart: "no"
 
   api:
-    <<: *app
-    depends_on:
-      db:
-        condition: service_healthy
-      migrate:
-        condition: service_completed_successfully
-    ports:
-      - "${API_PORT:-8000}:8000"
+    <<: *service
     volumes:
       - uploads:/app/uploads
       - backups:/app/backups
-    restart: unless-stopped
 
   worker:
-    <<: *app
+    <<: *service
     command: ["python", "-m", "app.worker"]
-    depends_on:
-      db:
-        condition: service_healthy
-      migrate:
-        condition: service_completed_successfully
     healthcheck:
-      disable: true
+      <<: *background-health
+      test: ["CMD", "python", "-m", "app.healthcheck", "worker"]
     volumes:
       - uploads:/app/uploads
       - backups:/app/backups
-    restart: unless-stopped
+
+  gateway:
+    <<: *service
+    command: ["python", "-m", "app.mqtt_gateway"]
+    healthcheck:
+      <<: *background-health
+      test: ["CMD", "python", "-m", "app.healthcheck", "gateway"]
+
+  broker-setup:
+    <<: *app
+    command: ["python", "-m", "scripts.prepare_broker", "/app/broker/certs", "/app/broker/conf.d"]
+    depends_on: {}
+    volumes:
+      - mqtt-certs:/app/broker/certs
+      - mqtt-conf:/app/broker/conf.d
+    healthcheck:
+      disable: true
+    restart: "no"
+
+  broker-auth:
+    image: eclipse-mosquitto:2
+    command: ["sh", "/deploy/prepare-auth.sh"]
+    environment:
+      MQTT_GATEWAY_USERNAME: *gateway-user
+      MQTT_GATEWAY_PASSWORD: ${MQTT_GATEWAY_PASSWORD}
+    volumes:
+      - ./deploy/mosquitto/prepare-auth.sh:/deploy/prepare-auth.sh:ro
+      - ./deploy/mosquitto/acl:/deploy/acl:ro
+      - mqtt-auth:/mosquitto/auth
+      - mqtt-certs:/mosquitto/certs
+    depends_on:
+      broker-setup:
+        condition: service_completed_successfully
+    logging: *logging
+    restart: "no"
 
   mosquitto:
     image: eclipse-mosquitto:2
     ports:
-      - "${MQTT_PUBLIC_PORT:-1883}:1883"
+      - "${MQTTS_PORT:-8883}:8883"
     volumes:
-      - ./docker/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./deploy/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mqtt-conf:/mosquitto/config/conf.d:ro
+      - mqtt-auth:/mosquitto/auth:ro
+      - mqtt-certs:/mosquitto/certs:ro
       - mqtt-data:/mosquitto/data
+    depends_on:
+      broker-auth:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 1883"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+      start_interval: 2s
+    logging: *logging
     restart: unless-stopped
 
-  gateway:
-    <<: *app
-    command: ["python", "-m", "app.mqtt_gateway"]
+  proxy:
+    image: caddy:2
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
     depends_on:
-      db:
+      api:
         condition: service_healthy
-      migrate:
-        condition: service_completed_successfully
-      mosquitto:
-        condition: service_started
-    healthcheck:
-      disable: true
+    logging: *logging
     restart: unless-stopped
 
 volumes:
-  mqtt-data:
   db-data:
   uploads:
   backups:
+  mqtt-certs:
+  mqtt-conf:
+  mqtt-auth:
+  mqtt-data:
+  caddy-data:
+  caddy-config:

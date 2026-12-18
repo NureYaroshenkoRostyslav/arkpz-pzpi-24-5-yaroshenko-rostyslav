@@ -1,3 +1,4 @@
+import argparse
 import json
 import math
 import sys
@@ -19,6 +20,7 @@ from app.core.constants import Validation
 from app.core.enums import Locale, UserRole
 from app.core.security import PasswordHasher, generate_secret_token, hash_token
 from app.db.session import get_session_factory
+from app.deployment.environment import write_private
 from app.models import (
     ActiveSubstance,
     CabinetItem,
@@ -234,7 +236,18 @@ class Seeder:
         ]
 
 
+def parse_arguments() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Fill the database with demo data")
+    parser.add_argument(
+        "--device-env",
+        type=Path,
+        help="write the demo device serial and token to this file instead of printing the token",
+    )
+    return parser.parse_args()
+
+
 def main() -> None:
+    arguments = parse_arguments()
     data = json.loads(SEED_DATA_PATH.read_text(encoding="utf-8"))
     with get_session_factory()() as session:
         device_token = Seeder(session, SeedSettings(), data).run()
@@ -242,7 +255,12 @@ def main() -> None:
         print("Seed data already present, nothing to do.")
         return
     print("Seed data created.")
-    print(f"Demo device token (shown once): {device_token}")
+    serial_number = data["users"]["demo"]["device"]["serial_number"]
+    if arguments.device_env is None:
+        print(f"Demo device {serial_number} token (shown once): {device_token}")
+        return
+    write_private(arguments.device_env, f"DEVICE_SERIAL={serial_number}\nDEVICE_TOKEN={device_token}\n")
+    print(f"Demo device {serial_number} credentials written to {arguments.device_env}")
 
 
 if __name__ == "__main__":

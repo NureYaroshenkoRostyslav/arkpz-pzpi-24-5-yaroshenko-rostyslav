@@ -1,0 +1,6 @@
+user likolens-gateway
+topic readwrite likolens/v1/devices/#
+
+pattern write likolens/v1/devices/%c/telemetry
+pattern write likolens/v1/devices/%c/status
+pattern read likolens/v1/devices/%c/config
