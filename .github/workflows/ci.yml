@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        task: [2, 3]
+        task: [2, 3, 4]
     defaults:
       run:
         working-directory: Task${{ matrix.task }}/arkpz-pzpi-24-5-yaroshenko-rostyslav-task${{ matrix.task }}
@@ -75,13 +75,40 @@ jobs:
       - name: Tests
         run: pytest
 
+  firmware:
+    name: Firmware unit tests and ESP32 build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Task4/arkpz-pzpi-24-5-yaroshenko-rostyslav-task4/firmware
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: platformio-${{ hashFiles('Task4/arkpz-pzpi-24-5-yaroshenko-rostyslav-task4/firmware/platformio.ini') }}
+
+      - name: Install PlatformIO
+        run: pip install platformio==6.2.0
+
+      - name: Native unit tests
+        run: pio test -e native
+
+      - name: ESP32 build
+        run: pio run -e esp32
+
   docker:
     name: Docker image (task ${{ matrix.task }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        task: [2, 3]
+        task: [2, 3, 4]
     env:
       PROJECT_DIR: Task${{ matrix.task }}/arkpz-pzpi-24-5-yaroshenko-rostyslav-task${{ matrix.task }}
     steps:
