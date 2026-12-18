@@ -1,6 +1,6 @@
-# LikoLens API — серверна частина (ЛР №3)
+# LikoLens — сервер і IoT-клієнт (ЛР №4)
 
-REST API програмної системи LikoLens: розпізнавання препаратів за фото, спрощені інструкції, розклад прийому, контроль умов зберігання за даними IoT-модуля та адміністрування.
+REST API та IoT-клієнт програмної системи LikoLens: розпізнавання препаратів за фото, спрощені інструкції, розклад прийому, контроль умов зберігання за даними IoT-модуля та адміністрування.
 
 ## Стек
 Python 3.13 · FastAPI · SQLAlchemy 2 (ORM) · Alembic · PostgreSQL 17 (pg_trgm) · Pydantic 2 · JWT · Argon2id · AES-256-GCM · OpenCV · Tesseract OCR · pytest
@@ -18,10 +18,13 @@ app/
   services/      бізнес-логіка та межі транзакцій
   schemas/       Pydantic-схеми запитів і відповідей
   worker.py      виконання фонових завдань за розкладом
+  mqtt_gateway.py  шлюз MQTT: приймає підписані повідомлення IoT-модулів і надсилає їм конфігурацію
   api/           залежності, обробники помилок, роутери /api/v1
 alembic/         міграції
 scripts/         seed.py (демо-дані), export_openapi.py, simulate_device.py (імітація IoT-модуля)
 tests/           модульні та інтеграційні тести
+firmware/        прошивка IoT-модуля для ESP32 (PlatformIO, C++17)
+docker/          конфігурація брокера Mosquitto
 ```
 
 ## Запуск
@@ -68,7 +71,30 @@ copy .env.example .env
 docker compose up -d --build
 docker compose run --rm api python scripts/seed.py
 ```
-Сервіс `migrate` застосовує міграції перед стартом `api` і `worker`. API: http://127.0.0.1:8000/docs. Зупинка: `docker compose down` (з `-v` — разом із даними).
+Сервіс `migrate` застосовує міграції перед стартом `api`, `worker` і `gateway`; `mosquitto` — локальний MQTT-брокер. API: http://127.0.0.1:8000/docs. Зупинка: `docker compose down` (з `-v` — разом із даними).
 
 ## CI
-`.github/workflows/ci.yml` у корені репозиторію на кожен push і pull request запускає для ЛР №2 і №3 ruff, mypy, міграції з `alembic check`, тести на PostgreSQL 17 і збирання Docker-образу.
+`.github/workflows/ci.yml` у корені репозиторію на кожен push і pull request запускає для ЛР №2–4 ruff, mypy, міграції з `alembic check`, тести на PostgreSQL 17 і збирання Docker-образу.
+Для ЛР №4 окремий job виконує модульні тести прошивки (`pio test -e native`) і збирання для ESP32 (`pio run -e esp32`).
+
+## IoT-клієнт (firmware/)
+ESP32 DevKit, DHT22 (температура й вологість), фоторезистор, дільник напруги акумулятора, OLED SSD1306, червоний і зелений світлодіоди, зумер і кнопка.
+```
+firmware/
+  lib/likolens_core/  бізнес-логіка без залежності від Arduino: фільтрація вибірок, точка роси,
+                      інциденти з гістерезисом, MKT за 24 год, кільцевий буфер у flash з CRC,
+                      HMAC-SHA256, JSON-протокол, налаштування та консоль команд
+  lib/likolens_hw/    адаптери заліза: датчики, індикація, дисплей, NVS, LittleFS, Wi-Fi/NTP, MQTT, HTTPS
+  src/                Application — композиція модулів і головний цикл
+  test/               модульні тести Unity (середовище native)
+  diagram.json        схема для симулятора Wokwi
+```
+Протокол MQTT (TLS, QoS 1): модуль публікує `likolens/v1/devices/{serial}/telemetry` і `.../status`, сервер відповідає збереженим (retained) повідомленням `.../config`. Тіло — JSON, за ним через `\n` іде HMAC-SHA256 від `topic + "\n" + body`; ключ — SHA-256 від токена пристрою, тож сам токен у мережу не передається. Сервер відкидає чужі підписи та повідомлення, старші за 5 хв; модуль — застарілу конфігурацію. Резервний канал — HTTPS `POST /api/v1/telemetry`.
+
+Збирання й тести (шлях до проєкту має містити лише ASCII-символи, бо так вимагає тулчейн ESP32):
+```powershell
+pip install platformio
+pio test -e native
+pio run -e esp32
+```
+Налаштування через Serial-консоль (115200): `help`, `show`, `set ssid Wokwi-GUEST`, `set serial LL-0001`, `set token <токен>`, `set t_min 2`, `status`, `measure`, `upload`, `factory-reset yes`. Шлюз на сервері: `python -m app.mqtt_gateway` зі змінними `MQTT_HOST`, `MQTT_PORT`, `MQTT_TLS`.
