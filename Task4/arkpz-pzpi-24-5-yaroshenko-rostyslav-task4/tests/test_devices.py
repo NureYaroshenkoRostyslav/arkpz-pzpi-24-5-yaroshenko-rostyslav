@@ -36,6 +36,15 @@ def test_device_registration_returns_token_once(client: TestClient, user_headers
     assert "token_hash" not in fetched
 
 
+def test_serial_number_must_be_safe_for_mqtt_topics(client: TestClient, user_headers: dict[str, str]) -> None:
+    responses = [
+        client.post(f"{API}/devices", headers=user_headers, json={"serial_number": serial, "name": "Модуль"})
+        for serial in ("LL/1", "LL+1", "LL#1", "LL 1")
+    ]
+
+    assert [response.status_code for response in responses] == [422, 422, 422, 422]
+
+
 def test_duplicate_serial_is_rejected(client: TestClient, user_headers: dict[str, str]) -> None:
     _register_device(client, user_headers)
 

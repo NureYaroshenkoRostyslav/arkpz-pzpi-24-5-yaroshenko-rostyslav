@@ -12,6 +12,7 @@ from app.core.exceptions import AuthenticationError, PermissionDeniedError
 from app.core.security import PasswordHasher, TokenService
 from app.db.session import build_session_factory, get_session
 from app.domain.simplification import GlossarySimplifier, TextSimplifier
+from app.integrations.mqtt import MqttConfigPublisher
 from app.integrations.vision import PackageReader, TesseractPackageReader
 from app.models import Device, User
 from app.resources import load_glossary
@@ -24,6 +25,7 @@ from app.services.backups import BackupService
 from app.services.cabinet import CabinetService, StorageLocationService
 from app.services.catalog_transfer import CatalogTransferService
 from app.services.certificates import CertificateService
+from app.services.device_gateway import ConfigPublisher, DeviceConfigDistributor, NullConfigPublisher
 from app.services.devices import DeviceService, TelemetryService
 from app.services.drugs import DrugService
 from app.services.incidents import IncidentService
@@ -214,6 +216,21 @@ CabinetServiceDep = Annotated[CabinetService, Depends(get_cabinet_service)]
 ScheduleServiceDep = Annotated[ScheduleService, Depends(get_schedule_service)]
 DeviceServiceDep = Annotated[DeviceService, Depends(get_device_service)]
 TelemetryServiceDep = Annotated[TelemetryService, Depends(get_telemetry_service)]
+
+
+def get_config_publisher(settings: SettingsDep) -> ConfigPublisher:
+    if not settings.mqtt_host:
+        return NullConfigPublisher()
+    return MqttConfigPublisher(settings)
+
+
+def get_config_distributor(
+    telemetry: TelemetryServiceDep, publisher: Annotated[ConfigPublisher, Depends(get_config_publisher)]
+) -> DeviceConfigDistributor:
+    return DeviceConfigDistributor(telemetry, publisher)
+
+
+ConfigDistributorDep = Annotated[DeviceConfigDistributor, Depends(get_config_distributor)]
 RecognitionServiceDep = Annotated[RecognitionService, Depends(get_recognition_service)]
 AccountServiceDep = Annotated[AccountService, Depends(get_account_service)]
 InstructionServiceDep = Annotated[InstructionService, Depends(get_instruction_service)]

@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "LikoLens API"
-    app_version: str = "0.3.0"
+    app_version: str = "0.4.0"
     app_description: str = "REST API серверної частини програмної системи LikoLens"
     api_prefix: str = "/api/v1"
 
@@ -41,6 +41,14 @@ class Settings(BaseSettings):
     worker_poll_seconds: int = Field(30, ge=1)
 
     schedule_horizon_days: int = 30
+
+    mqtt_host: str | None = None
+    mqtt_port: int = Field(8883, ge=1, le=65535)
+    mqtt_tls: bool = True
+    mqtt_ca_file: Path | None = None
+    mqtt_username: str | None = None
+    mqtt_password: str | None = None
+    mqtt_client_id: str = "likolens-gateway"
 
     cors_origins: list[str] = ["http://localhost:5173"]
 

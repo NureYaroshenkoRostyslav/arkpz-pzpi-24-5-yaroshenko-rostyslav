@@ -42,6 +42,7 @@ class FieldLength:
 
 
 class Validation:
+    SERIAL_NUMBER_PATTERN: Final = r"^[A-Za-z0-9_-]+$"
     PASSWORD_MIN_LENGTH: Final = 8
     PASSWORD_MAX_LENGTH: Final = 128
     WEIGHT_MAX_KG: Final = 500
@@ -101,6 +102,23 @@ class Tokens:
     ACCESS_TYPE: Final = "access"
     BEARER: Final = "bearer"
     DEVICE_HEADER: Final = "X-Device-Token"
+
+
+class DeviceMessaging:
+    TOPIC_ROOT: Final = "likolens/v1/devices"
+    TELEMETRY: Final = "telemetry"
+    STATUS: Final = "status"
+    CONFIG: Final = "config"
+    SEPARATOR: Final = "\n"
+    SIGNATURE_HEX_LENGTH: Final = 64
+    MAX_CLOCK_SKEW: Final = timedelta(minutes=5)
+    QOS: Final = 1
+    KEEPALIVE_S: Final = 60
+    PUBLISH_TIMEOUT_S: Final = 10
+    RECONNECT_MIN_S: Final = 1
+    RECONNECT_MAX_S: Final = 120
+    PAYLOAD_MAX_BYTES: Final = 65536
+    ALARM_MAX_LENGTH: Final = 16
 
 
 class Uploads:

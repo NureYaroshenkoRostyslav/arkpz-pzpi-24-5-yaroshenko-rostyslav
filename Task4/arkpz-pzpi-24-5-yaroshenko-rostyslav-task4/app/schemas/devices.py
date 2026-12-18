@@ -5,7 +5,7 @@ from typing import ClassVar
 
 from pydantic import AwareDatetime, BaseModel, Field
 
-from app.core.constants import FieldLength, Validation
+from app.core.constants import DeviceMessaging, FieldLength, Validation
 from app.core.enums import AlertParameter, AlertSeverity, AlertStatus, DeviceStatus
 from app.schemas.cabinet import LocationRead
 from app.schemas.common import ORMModel, UpdateModel
@@ -14,7 +14,9 @@ MeasureInterval = Field(None, ge=Validation.MEASURE_INTERVAL_MIN_S, le=Validatio
 
 
 class DeviceCreate(BaseModel):
-    serial_number: str = Field(min_length=1, max_length=FieldLength.SERIAL_NUMBER)
+    serial_number: str = Field(
+        min_length=1, max_length=FieldLength.SERIAL_NUMBER, pattern=Validation.SERIAL_NUMBER_PATTERN
+    )
     name: str = Field(min_length=1, max_length=FieldLength.SHORT_NAME)
     location_id: uuid.UUID | None = None
 
@@ -64,6 +66,29 @@ class DeviceConfig(BaseModel):
     temperature_min_c: Decimal | None = None
     temperature_max_c: Decimal | None = None
     humidity_max: int | None = None
+
+
+class DeviceTelemetryMessage(TelemetryBatch):
+    sent_at: int = Field(ge=0)
+
+
+class DeviceStatusMessage(BaseModel):
+    sent_at: int = Field(ge=0)
+    firmware_version: str | None = Field(None, max_length=FieldLength.FIRMWARE_VERSION)
+    battery_level: int | None = Field(None, ge=Validation.PERCENT_MIN, le=Validation.PERCENT_MAX)
+    rssi_dbm: int | None = None
+    uptime_s: int | None = Field(None, ge=0)
+    buffered: int | None = Field(None, ge=0)
+    alarm: str | None = Field(None, max_length=DeviceMessaging.ALARM_MAX_LENGTH)
+    mkt_24h_c: float | None = None
+
+
+class DeviceConfigMessage(BaseModel):
+    issued_at: int
+    measure_interval_s: int
+    temperature_min_c: float | None
+    temperature_max_c: float | None
+    humidity_max: float | None
 
 
 class TelemetryIngestResult(BaseModel):

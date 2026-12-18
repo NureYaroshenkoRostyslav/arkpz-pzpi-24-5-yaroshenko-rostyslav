@@ -3,7 +3,7 @@
   "info": {
     "title": "LikoLens API",
     "description": "REST API серверної частини програмної системи LikoLens",
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "paths": {
     "/api/v1/auth/register": {
@@ -10171,6 +10171,7 @@
             "type": "string",
             "maxLength": 32,
             "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$",
             "title": "Serial Number"
           },
           "name": {

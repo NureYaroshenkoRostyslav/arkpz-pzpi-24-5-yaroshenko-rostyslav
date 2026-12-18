@@ -16,6 +16,7 @@ from app.core.exceptions import (
 )
 from app.core.localization import format_moment
 from app.core.security import generate_secret_token, hash_token
+from app.domain.storage import StorageConditions
 from app.models import Alert, Device, Telemetry, User
 from app.repositories.base import PageResult
 from app.repositories.cabinet import StorageLocationRepository
@@ -24,6 +25,7 @@ from app.repositories.system import CertificateRepository
 from app.schemas.devices import (
     DeviceConfig,
     DeviceCreate,
+    DeviceStatusMessage,
     DeviceUpdate,
     TelemetryBatch,
     TelemetryIngestResult,
@@ -49,6 +51,17 @@ def _location_at(device: Device, moment: datetime) -> uuid.UUID | None:
     if device.location_since is not None and moment < device.location_since:
         return None
     return device.location_id
+
+
+def _config_for(device: Device, conditions: StorageConditions | None) -> DeviceConfig:
+    if conditions is None:
+        return DeviceConfig(measure_interval_s=device.measure_interval_s)
+    return DeviceConfig(
+        measure_interval_s=device.measure_interval_s,
+        temperature_min_c=conditions.temp_min,
+        temperature_max_c=conditions.temp_max,
+        humidity_max=conditions.humidity_max,
+    )
 
 
 class DeviceService(BaseService):
@@ -157,29 +170,35 @@ class TelemetryService(BaseService):
             for reading in batch.readings
         ]
         accepted = self._telemetry.insert_ignore_duplicates(rows)
-        device.last_seen_at = now
-        if batch.battery_level is not None:
-            self._update_battery(device, batch.battery_level)
-        if batch.firmware_version is not None:
-            device.firmware_version = batch.firmware_version
-        config = DeviceConfig(measure_interval_s=device.measure_interval_s)
-        if device.location is not None:
-            conditions = self._storage.conditions_for(device.location.id)
-            config = DeviceConfig(
-                measure_interval_s=device.measure_interval_s,
-                temperature_min_c=conditions.temp_min,
-                temperature_max_c=conditions.temp_max,
-                humidity_max=conditions.humidity_max,
-            )
-            if accepted:
-                earliest = min(reading.measured_at for reading in batch.readings)
-                self._incidents.process(device, device.location, conditions, earliest)
+        self._touch(device, now, batch.battery_level, batch.firmware_version)
+        conditions = self._storage.conditions_for(device.location.id) if device.location is not None else None
+        if device.location is not None and conditions is not None and accepted:
+            earliest = min(reading.measured_at for reading in batch.readings)
+            self._incidents.process(device, device.location, conditions, earliest)
         self._commit()
         return TelemetryIngestResult(
             accepted=accepted,
             duplicates=len(rows) - accepted,
-            config=config,
+            config=_config_for(device, conditions),
         )
+
+    def record_status(self, device: Device, status: DeviceStatusMessage) -> None:
+        self._touch(device, utc_now(), status.battery_level, status.firmware_version)
+        self._commit()
+
+    def device_config(self, device: Device) -> DeviceConfig:
+        if device.location is None:
+            return _config_for(device, None)
+        return _config_for(device, self._storage.conditions_for(device.location.id))
+
+    def _touch(
+        self, device: Device, now: datetime, battery_level: int | None, firmware_version: str | None
+    ) -> None:
+        device.last_seen_at = now
+        if battery_level is not None:
+            self._update_battery(device, battery_level)
+        if firmware_version is not None:
+            device.firmware_version = firmware_version
 
     def _update_battery(self, device: Device, level: int) -> None:
         threshold = self._rules.low_battery_percent

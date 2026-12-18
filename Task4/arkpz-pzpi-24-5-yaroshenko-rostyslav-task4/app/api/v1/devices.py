@@ -1,11 +1,12 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, BackgroundTasks, Query, status
 from pydantic import AwareDatetime
 
 from app.api.deps import (
     ClientIP,
+    ConfigDistributorDep,
     CurrentDevice,
     CurrentUser,
     DeviceServiceDep,
@@ -13,6 +14,7 @@ from app.api.deps import (
     TelemetryServiceDep,
 )
 from app.api.pagination import to_page
+from app.core.clock import utc_now
 from app.core.enums import AlertStatus
 from app.schemas.common import Page
 from app.schemas.devices import (
@@ -51,9 +53,16 @@ def get_device(device_id: uuid.UUID, user: CurrentUser, service: DeviceServiceDe
 
 @devices_router.patch("/{device_id}", response_model=DeviceRead)
 def update_device(
-    device_id: uuid.UUID, data: DeviceUpdate, user: CurrentUser, service: DeviceServiceDep
+    device_id: uuid.UUID,
+    data: DeviceUpdate,
+    user: CurrentUser,
+    service: DeviceServiceDep,
+    distributor: ConfigDistributorDep,
+    background: BackgroundTasks,
 ) -> object:
-    return service.update(user, device_id, data)
+    device = service.update(user, device_id, data)
+    background.add_task(distributor.deliver, distributor.message_for(device, utc_now()))
+    return device
 
 
 @devices_router.post("/{device_id}/token", response_model=DeviceCredentials)
