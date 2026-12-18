@@ -1,0 +1,1957 @@
+МІНІСТЕРСТВО ОСВІТИ І НАУКИ УКРАЇНИ
+ХАРКІВСЬКИЙ НАЦІОНАЛЬНИЙ УНІВЕРСИТЕТ РАДІОЕЛЕКТРОНІКИ
+
+Кафедра «Програмна інженерія»
+
+Звіт до лабораторної роботи №4 з дисципліни
+«Аналіз та рефакторинг коду програмного забезпечення»
+на тему «РОЗРОБКА ПРОГРАМНОГО ЗАБЕЗПЕЧЕННЯ ДЛЯ IoT-ПРИСТРОЮ»
+
+Виконав: здобувач ПЗПІ-24-5 Ярошенко Р. С.
+Перевірив: асистент кафедри ПІ Дашенков Д. С.
+
+Харків 2026
+
+ЗМІСТ
+
+1 ІСТОРІЯ ЗМІН
+2 ЗАВДАННЯ
+3 ОПИС ВИКОНАНОЇ РОБОТИ
+  3.1 Архітектура IoT-клієнта
+  3.2 Діаграма прецедентів
+  3.3 Бізнес-логіка та математична обробка даних
+  3.4 Функції налаштування
+  3.5 Діаграма діяльності
+  3.6 Фрагменти коду бізнес-логіки
+  3.7 Фрагменти коду налаштування
+  3.8 Тестування
+4 ВИСНОВКИ
+ДОДАТОК А
+ДОДАТОК Б
+
+1 ІСТОРІЯ ЗМІН
+
+У таблиці 1 наведено історію змін звіту та програмного коду лабораторної роботи.
+
+Таблиця 1 – Історія змін
+№ | Дата | Версія звіту | Опис змін та виправлень
+1 | 18.12.2026 | 0.1 | Створено структуру звіту, розроблено архітектуру та програмне забезпечення IoT-модуля
+2 | 18.12.2026 | 0.2 | Додано MQTT-шлюз серверної частини, UML-діаграми та фрагменти коду
+3 | 18.12.2026 | 0.3 | Виправлено помилки, знайдені під час огляду коду; додано результати тестування
+
+2 ЗАВДАННЯ
+
+Метою лабораторної роботи є розроблення програмного забезпечення для IoT-пристрою на базі поширеної платформи для вбудованих систем, який взаємодіє з програмною системою LikoLens за сучасними протоколами IoT.
+Відповідно до завдання потрібно:
+– розробити архітектуру програмного забезпечення IoT-клієнта;
+– створити UML-діаграму прецедентів для IoT-клієнта;
+– розробити бізнес-логіку (математичну обробку прикладних даних) та функції налаштування IoT-клієнта;
+– створити UML-діаграму діяльності для IoT-клієнта;
+– реалізувати та протестувати програмне забезпечення, завантажити код у GitHub-репозиторій і записати відео з демонстрацією тестування.
+Функціональність IoT-модуля визначено в документі Vision & Scope (лабораторна робота №1): вимірювання температури, вологості та освітленості в місці зберігання ліків, локальний контроль меж зі світловою та звуковою сигналізацією, буферизація показників за відсутності зв'язку, передавання даних на сервер за протоколом MQTT з TLS і отримання налаштувань від сервера. Серверну частину, з якою працює модуль, розроблено в лабораторних роботах №2 і №3.
+
+3 ОПИС ВИКОНАНОЇ РОБОТИ
+
+3.1 Архітектура IoT-клієнта
+
+IoT-модуль побудовано на мікроконтролері ESP32 (плата ESP32 DevKit V1): він має вбудований Wi-Fi, апаратне прискорення TLS і достатньо пам'яті для буфера показників. Програмне забезпечення написано мовою C++17 на фреймворку Arduino, збирається в PlatformIO і запускається на фізичній платі або в симуляторі Wokwi. Підключення периферії наведено в таблиці 2.
+
+Таблиця 2 – Апаратні компоненти IoT-модуля
+Компонент | Вивід ESP32 | Призначення
+DHT22 | GPIO 15 | Температура (±0,5 °C) і відносна вологість повітря
+Фоторезистор у дільнику 10 кОм | GPIO 34 (АЦП) | Освітленість, лк: контроль зберігання в темряві
+Дільник напруги акумулятора 1:2 | GPIO 35 (АЦП) | Напруга та рівень заряду Li-Po акумулятора
+OLED-дисплей SSD1306 128×64 | GPIO 21/22 (I²C) | Показники, стан зв'язку, MKT, заряд і час
+Червоний світлодіод | GPIO 26 | Сигналізація порушення та низького заряду
+Зелений світлодіод | GPIO 27 | Наявність зв'язку з сервером
+Зумер | GPIO 25 | Звуковий сигнал критичного порушення
+Кнопка | GPIO 4 | Вимкнення звуку, примусове надсилання, скидання налаштувань
+
+Програмне забезпечення має три шари (таблиця 3). Бізнес-логіка зібрана в бібліотеці likolens_core, яка не залежить від Arduino і заліза: вона працює з даними через інтерфейси BlockStorage (блочне сховище), KeyValueStore (сховище налаштувань), ConsoleActions і ConfigSink. Тому бібліотеку компілюють і для ESP32, і для комп'ютера, де її перевіряють модульні тести Unity (середовище native у PlatformIO). Адаптери заліза в бібліотеці likolens_hw реалізують ці інтерфейси на основі бібліотек Arduino. Клас Application є коренем композиції: створює всі об'єкти, передає їм залежності та виконує головний цикл.
+
+Таблиця 3 – Модулі програмного забезпечення
+Модуль | Призначення
+likolens_core/Constants.h | Усі пороги, інтервали, коефіцієнти, виводи та значення за замовчуванням
+SampleFilter, Environment | Фільтрація вибірок, точка роси, абсолютна вологість, освітленість, заряд
+ExcursionDetector, KineticTemperature | Інциденти з гістерезисом, середня кінетична температура за 24 год
+MonitorEngine | Цикл обробки вимірювання, політика сигналізації, розклад надсилання, повтори
+ReadingLog | Кільцевий буфер показників у flash-пам'яті з контрольними сумами
+Crypto, Protocol | SHA-256, HMAC-SHA256, формування й перевірка JSON-повідомлень
+Settings, CommandConsole, ButtonClassifier | Налаштування, їх перевірка та збереження, консоль команд, кнопка
+likolens_hw | Датчики, індикація, дисплей, NVS, LittleFS, Wi-Fi і NTP, MQTT, HTTPS
+src/Application | Композиція модулів і неблокувальний головний цикл
+
+Головний цикл не блокується: вимірювання складається з п'яти вибірок з інтервалом 2,1 с, і між ними модуль обробляє консоль, кнопку, мережу та оновлює дисплей. Усі числові параметри зібрано у файлі Constants.h, тому в коді немає «магічних» чисел. Під час збирання для ESP32 використано бібліотеки ArduinoJson 7, PubSubClient, DHT sensor library та Adafruit SSD1306.
+Взаємодія з сервером. Основний канал – протокол MQTT 3.1.1 поверх TLS (порт 8883). Модуль перевіряє сертифікат брокера за вбудованим кореневим сертифікатом. Теми повідомлень наведено в таблиці 4. Повідомлення складається з тіла JSON, символу нового рядка та підпису HMAC-SHA256 у шістнадцятковому вигляді. Підпис обчислюється від рядка «тема + \n + тіло», тому підписане повідомлення не можна переслати в іншу тему. Ключем є SHA-256 від токена пристрою. Сервер зберігає саме цей хеш токена, тому може перевірити підпис, а сам токен ніколи не передається мережею. Це дає змогу безпечно використовувати і власний брокер Mosquitto, і публічний брокер для демонстрації в симуляторі.
+
+Таблиця 4 – Теми MQTT
+Тема | Напрям | Вміст
+likolens/v1/devices/{serial}/telemetry | модуль → сервер | Пакет до 30 показників, заряд, версія прошивки, час надсилання
+likolens/v1/devices/{serial}/status | модуль → сервер | Заряд, RSSI, час роботи, розмір буфера, рівень тривоги, MKT
+likolens/v1/devices/{serial}/config | сервер → модуль | Інтервал вимірювання, межі температури та вологості, час видачі
+
+Сервер відхиляє повідомлення з неправильним підписом, від невідомих або вимкнених пристроїв, а також повідомлення, надіслані понад 5 хвилин тому, тобто повторно відтворені. Повторний показник не створює дубліката, бо прийом телеметрії ідемпотентний. Конфігурацію сервер публікує як збережене (retained) повідомлення: модуль отримує її одразу після підписки. Модуль приймає конфігурацію, лише якщо підпис правильний, а час видачі не старший за попередню конфігурацію і не випереджає годинник модуля більше ніж на 5 хвилин. Резервним каналом є HTTPS-запит POST /api/v1/telemetry із заголовком X-Device-Token, відповідь на який також містить конфігурацію.
+Для підтримки MQTT у серверну частину додано процес-шлюз app/mqtt_gateway.py на бібліотеці paho-mqtt і сервіс DeviceMessageService, який перевіряє повідомлення та передає їх наявним сервісам телеметрії. Після зміни параметрів пристрою через REST API нова підписана конфігурація публікується у фоновому завданні, тому відповідь API не залежить від доступності брокера. Серійний номер пристрою тепер може містити лише латинські літери, цифри, дефіс і підкреслення, бо він входить до теми MQTT. До docker-compose додано брокер Mosquitto та сервіс шлюзу.
+
+3.2 Діаграма прецедентів
+
+На рисунку 1 наведено UML-діаграму прецедентів IoT-модуля. Користувач бачить сигналізацію та показники на дисплеї і може вимкнути звук кнопкою. Інсталятор налаштовує модуль через консоль. Датчики є джерелом вимірювань, а сервер LikoLens отримує телеметрію та стан і надсилає модулю конфігурацію.
+
+[Рисунок 1 – UML-діаграма прецедентів IoT-модуля]
+
+3.3 Бізнес-логіка та математична обробка даних
+
+Фільтрація вимірювань. Під час кожного вимірювання модуль зчитує п'ять вибірок з інтервалом 2,1 с (датчик DHT22 оновлює дані не частіше ніж раз на 2 с). Некоректні значення (NaN) відкидаються, для решти обчислюється медіана. В усереднення потрапляють лише вибірки, що відхиляються від медіани не більше ніж на 1 °C для температури, 5 % для вологості та 25 % для освітленості. Якщо коректних вибірок менше двох, вимірювання пропускається. Після цього додаються калібрувальні поправки (до ±5 °C і ±10 %), які задаються в налаштуваннях.
+Точка роси та ризик конденсації. Точка роси Td обчислюється за формулою Магнуса:
+γ = ln(RH/100) + a·T/(b + T),  Td = b·γ/(a − γ),
+де a = 17,62, b = 243,12 °C, T – температура, RH – відносна вологість. Абсолютна вологість AH = 216,74·e/(T + 273,15) г/м³, де e = 6,112·exp(a·T/(b + T))·RH/100 гПа – парціальний тиск водяної пари. Якщо температура відрізняється від точки роси не більше ніж на 2 °C, модуль попереджає про ризик конденсації вологи на упаковках.
+Освітленість і заряд акумулятора. Опір фоторезистора визначається з напруги дільника: R = Rs·U/(Uref − U), де Rs = 10 кОм, Uref = 3,3 В. Освітленість L = 10·(R10/R)^(1/γ) лк, де R10 = 50 кОм – опір за 10 лк, γ = 0,7. Напруга акумулятора дорівнює подвоєній напрузі на вході АЦП. Рівень заряду визначається лінійною інтерполяцією за кривою розряду Li-Po з 11 точок (від 3,0 В – 0 % до 4,2 В – 100 %). Щоб показ не стрибав під навантаженням Wi-Fi, напругу згладжено експоненційним ковзним середнім з коефіцієнтом 0,3. Якщо заряд менший за 15 % (вимога BL-9), червоний світлодіод коротко спалахує кожні 3 с, а рівень заряду передається серверу.
+Інциденти (вимога BL-7). Для температури та вологості працюють окремі детектори. Інцидент відкривається після трьох показників поспіль поза допустимими межами, тому одиничний викид не спричиняє тривоги. Рівень «попередження» стає «критичним», якщо відхилення перевищує 2 °C (для вологості 10 %), порушення триває понад 30 хвилин або препарат, який зберігають при 2–8 °C, замерзає (температура 0 °C і нижче). Рівень інциденту лише підвищується. Інцидент закривається, коли значення повертається в межі із запасом гістерезису 0,5 °C (для вологості 2 %): це запобігає частому перемиканню тривоги біля межі. Поки інцидент активний, модуль вимірює кожні 15 с замість звичайного інтервалу і надсилає дані без очікування.
+Середня кінетична температура (вимога BL-8) враховує експоненційну залежність швидкості розкладання від температури за рівнянням Арреніуса:
+MKT = (ΔH/R) / (−ln((Σ exp(−ΔH/(R·Ti))) / n)) − 273,15,
+де ΔH = 83,144 кДж/моль, R = 8,3144 Дж/(моль·К), Ti – температура в кельвінах, n – кількість вимірювань. Модуль обчислює MKT за останні 24 години без збереження всіх показників. Для кожної з 24 годин зберігається лише сума експонент і кількість вимірювань, тому пам'ять не залежить від інтервалу вимірювання, а застарілі години автоматично витісняються. MKT виводиться на дисплей і передається серверу в повідомленні про стан.
+Сигналізація. За «попередження» червоний світлодіод повільно блимає (період 1 с), за критичного рівня – швидко (200 мс) разом із зумером на 2 кГц. Коротке натискання кнопки вимикає звук на 30 хвилин. Після закриття інциденту вимкнення звуку скидається, тож нове порушення знову подасть звуковий сигнал. Сигналізація працює й без зв'язку та без синхронізованого часу. Показники записуються в буфер лише після синхронізації годинника за NTP, бо серверу потрібен точний час вимірювання.
+Буферизація та надсилання. Показники записуються в кільцевий буфер у файлі LittleFS на 4320 записів, що відповідає 72 годинам за інтервалу 60 с. Кожен запис займає 16 байтів і має контрольну суму CRC-16/CCITT. Заголовок буфера з позицією, кількістю записів і лічильником перезаписаних також захищено CRC. Після перезавантаження буфер відновлюється, а пошкоджені записи пропускаються. Якщо буфер заповнено, найстаріший запис перезаписується. Дані надсилаються, коли минув інтервал надсилання, у буфері набралося 30 показників, є активний інцидент або змінився його рівень. Пакет видаляється з буфера лише після підтвердження доставки. Невдалі спроби з'єднання повторюються з експоненційною затримкою: tn = min(2 с·2^n, 5 хв)·(1 − 0,2·ξ), де ξ – випадкове число від 0 до 1. Випадкова складова розводить у часі повторні підключення багатьох модулів після збою мережі.
+Енергозбереження. У режимі power_save модуль вимикає Wi-Fi між сеансами надсилання, але після надсилання ще 5 с залишається на зв'язку, щоб отримати відповідь сервера з конфігурацією. Під час інциденту зв'язок не розривається.
+
+3.4 Функції налаштування
+
+Налаштування модуля зберігаються в енергонезалежній пам'яті NVS і завантажуються під час увімкнення. Кожен параметр описано в таблиці налаштувань: назва, опис, ознака секретності, функція перевірки та присвоєння значення і функція форматування. Тому консоль, сховище та довідка працюють з одним описом параметра. Значення спочатку перевіряється на допустимий діапазон, потім перевіряється узгодженість налаштувань у цілому (нижня межа температури має бути меншою за верхню). Лише після цього зміни застосовуються та зберігаються. Якщо збережені налаштування пошкоджено, модуль повертає межі за замовчуванням. Параметри наведено в таблиці 5.
+
+Таблиця 5 – Параметри налаштування
+Параметр | Призначення | Допустимі значення
+ssid, wifi_pass | Мережа Wi-Fi (пароль приховується) | до 32 і 64 символів
+transport, broker, port, tls | Канал зв'язку та адреса брокера | mqtt або https; 1–65535; on/off
+api_url | Адреса резервного HTTPS-каналу | URL до 128 символів
+serial, token | Серійний номер і токен пристрою (токен приховується) | до 64 і 128 символів
+interval, upload | Інтервали вимірювання та надсилання, с | 10–3600; 10–21600
+t_min, t_max, rh_max | Межі температури та вологості | −40…80 °C; 0–100 %; off
+t_offset, rh_offset | Калібрувальні поправки датчиків | ±5 °C; ±10 %
+buzzer, power_save | Звуковий сигнал, енергозбереження | on/off
+tz | Часовий пояс для дисплея (POSIX) | до 64 символів
+
+Інсталятор налаштовує модуль через послідовний порт (115200 бод) командами, наведеними в таблиці 6. Під час першого увімкнення модуль отримує серійний номер на основі MAC-адреси і повідомляє, яких параметрів бракує для підключення. Секретні параметри в командах show і get показуються як «********». Після зміни мережевих параметрів модуль перепідключається без перезавантаження.
+
+Таблиця 6 – Команди консолі
+Команда | Дія
+help | Перелік команд і параметрів з описами
+show, get <назва> | Перегляд усіх або одного параметра
+set <назва> <значення> | Перевірка, застосування та збереження параметра
+wifi <ssid> [пароль] | Задання мережі Wi-Fi однією командою
+status | Показники, рівень тривоги, MKT, стан зв'язку, буфер і заряд
+measure, upload | Негайне вимірювання або надсилання буфера
+reboot, factory-reset yes | Перезавантаження; скидання налаштувань і буфера з підтвердженням
+
+Кнопка: коротке натискання вимикає звук на 30 хвилин, утримання 3 с запускає надсилання даних, утримання 10 с скидає модуль до заводських налаштувань. Брязкіт контактів відфільтровується протягом 40 мс.
+Віддалене налаштування. Сервер надсилає інтервал вимірювання та межі, обчислені з вимог до зберігання препаратів у місці, де встановлено модуль (лабораторна робота №3). Модуль перевіряє підпис і час видачі конфігурації та діапазони значень, застосовує лише змінені параметри, зберігає їх і виводить у консоль їх перелік. Межі, яких сервер не задав (null), вимикають контроль відповідного параметра.
+
+3.5 Діаграма діяльності
+
+На рисунку 2 наведено UML-діаграму діяльності IoT-модуля: від завантаження налаштувань до обробки вимірювання, сигналізації, буферизації, надсилання даних і застосування конфігурації сервера.
+
+[Рисунок 2 – UML-діаграма діяльності IoT-модуля]
+
+3.6 Фрагменти коду бізнес-логіки
+
+У лістингу 1 наведено детектор інцидентів: підтвердження трьома показниками, класифікацію рівня та закриття з гістерезисом.
+
+Лістинг 1 – Виявлення інцидентів (ExcursionDetector.cpp)
+  1  Severity ExcursionDetector::classify(float maxDeviation, std::uint32_t durationS, bool frozen) const {
+  2      if (frozen || maxDeviation > rules_.criticalDeviation || durationS > rules_.criticalDurationS) {
+  3          return Severity::Critical;
+  4      }
+  5      return Severity::Warning;
+  6  }
+  7  
+  8  ExcursionEvent ExcursionDetector::update(float value, std::uint32_t now) {
+  9      if (active()) {
+ 10          return track(value, now);
+ 11      }
+ 12      const float current = deviation(value);
+ 13      if (current <= 0.0F) {
+ 14          outsideStreak_ = 0;
+ 15          pendingDeviation_ = 0.0F;
+ 16          pendingFrozen_ = false;
+ 17          return ExcursionEvent::None;
+ 18      }
+ 19      if (outsideStreak_ == 0) {
+ 20          firstOutsideAt_ = now;
+ 21      }
+ 22      ++outsideStreak_;
+ 23      pendingDeviation_ = std::max(pendingDeviation_, current);
+ 24      pendingFrozen_ = pendingFrozen_ || isFrozen(value);
+ 25      if (outsideStreak_ < rules_.confirmReadings) {
+ 26          return ExcursionEvent::None;
+ 27      }
+ 28      const std::uint32_t duration = now - firstOutsideAt_;
+ 29      state_ = {classify(pendingDeviation_, duration, pendingFrozen_), firstOutsideAt_, duration, pendingDeviation_};
+ 30      outsideStreak_ = 0;
+ 31      return ExcursionEvent::Started;
+ 32  }
+ 33  
+ 34  ExcursionEvent ExcursionDetector::track(float value, std::uint32_t now) {
+ 35      if (insideRecoveryBand(value)) {
+ 36          state_ = IDLE;
+ 37          pendingDeviation_ = 0.0F;
+ 38          pendingFrozen_ = false;
+ 39          return ExcursionEvent::Cleared;
+ 40      }
+ 41      pendingFrozen_ = pendingFrozen_ || isFrozen(value);
+ 42      state_.maxDeviation = std::max(state_.maxDeviation, deviation(value));
+ 43      state_.durationS = now - state_.startedAt;
+ 44      const Severity previous = state_.severity;
+ 45      state_.severity = std::max(previous, classify(state_.maxDeviation, state_.durationS, pendingFrozen_));
+ 46      return state_.severity != previous ? ExcursionEvent::Escalated : ExcursionEvent::None;
+ 47  }
+
+У лістингу 2 наведено обчислення середньої кінетичної температури за погодинними сумами.
+
+Лістинг 2 – Середня кінетична температура (KineticTemperature.cpp)
+  1  double arrheniusTerm(double temperatureC) {
+  2      return std::exp(-ACTIVATION_RATIO / (temperatureC + kinetics::KELVIN_OFFSET));
+  3  }
+  4  
+  5  double meanKineticTemperatureC(double termSum, std::uint32_t count) {
+  6      return ACTIVATION_RATIO / -std::log(termSum / static_cast<double>(count)) - kinetics::KELVIN_OFFSET;
+  7  }
+  8  
+  9  void KineticTemperature::add(float temperatureC, std::uint32_t unixTime) {
+ 10      const std::uint32_t hour = unixTime / kinetics::SECONDS_PER_HOUR;
+ 11      Bucket& bucket = buckets_[hour % kinetics::WINDOW_HOURS];
+ 12      if (bucket.hour != hour || bucket.count == 0) {
+ 13          bucket = {hour, 0.0, 0};
+ 14      }
+ 15      bucket.termSum += arrheniusTerm(temperatureC);
+ 16      ++bucket.count;
+ 17  }
+ 18  
+ 19  std::optional<float> KineticTemperature::value(std::uint32_t now) const {
+ 20      const std::uint32_t currentHour = now / kinetics::SECONDS_PER_HOUR;
+ 21      double termSum = 0.0;
+ 22      std::uint32_t count = 0;
+ 23      for (const Bucket& bucket : buckets_) {
+ 24          if (inWindow(bucket, currentHour)) {
+ 25              termSum += bucket.termSum;
+ 26              count += bucket.count;
+ 27          }
+ 28      }
+ 29      if (count == 0) {
+ 30          return std::nullopt;
+ 31      }
+ 32      return static_cast<float>(meanKineticTemperatureC(termSum, count));
+ 33  }
+
+У лістингу 3 наведено фільтрацію вибірок відносно медіани та обчислення точки роси.
+
+Лістинг 3 – Фільтрація вибірок і точка роси (SampleFilter.cpp, Environment.cpp)
+  1  FilterResult averageAround(const float* samples, std::size_t count, float spreadFor(float, float), float spread,
+  2                             std::size_t minValid) {
+  3      std::array<float, MAX_SAMPLES> finite{};
+  4      const std::size_t size = collectFinite(samples, count, finite);
+  5      if (size < minValid || size == 0) {
+  6          return {false, 0.0F, size};
+  7      }
+  8      std::array<float, MAX_SAMPLES> sorted = finite;
+  9      const float centre = median(sorted.data(), size);
+ 10      const float allowed = spreadFor(centre, spread);
+ 11      float sum = 0.0F;
+ 12      std::size_t used = 0;
+ 13      for (std::size_t index = 0; index < size; ++index) {
+ 14          if (std::fabs(finite[index] - centre) <= allowed) {
+ 15              sum += finite[index];
+ 16              ++used;
+ 17          }
+ 18      }
+ 19      if (used < minValid) {
+ 20          return {false, centre, used};
+ 21      }
+ 22      return {true, sum / static_cast<float>(used), used};
+ 23  }
+ 24  
+ 25  float dewPointC(float temperatureC, float relativeHumidity) {
+ 26      using namespace psychrometrics;
+ 27      const float gamma =
+ 28          std::log(clampHumidity(relativeHumidity) / 100.0F) + MAGNUS_A * temperatureC / (MAGNUS_B_C + temperatureC);
+ 29      return MAGNUS_B_C * gamma / (MAGNUS_A - gamma);
+ 30  }
+
+У лістингу 4 наведено один цикл обробки вимірювання, політику сигналізації та правило надсилання даних.
+
+Лістинг 4 – Обробка вимірювання, сигналізація та розклад надсилання (MonitorEngine.cpp)
+  1  CycleReport MonitorEngine::process(const RawSamples& samples, std::uint32_t now) {
+  2      CycleReport report{};
+  3      report.severity = severity_;
+  4      report.nextIntervalS = intervalFor(severity_);
+  5      report.meanKineticC = kinetic_.value(now);
+  6      const FilterResult temperature = temperatureFilter_.reduce(samples.temperatureC, samples.count);
+  7      if (!temperature.valid) {
+  8          return report;
+  9      }
+ 10      const FilterResult humidity = humidityFilter_.reduce(samples.humidity, samples.count);
+ 11      const FilterResult light = lightFilter_.reduce(samples.lightLux, samples.count);
+ 12      const float temperatureC = temperature.value + settings_.temperatureOffsetC;
+ 13      const float relativeHumidity =
+ 14          humidity.valid ? std::clamp(humidity.value + settings_.humidityOffset, limits::HUMIDITY_MIN, limits::HUMIDITY_MAX)
+ 15                         : NOT_MEASURED;
+ 16      report.valid = true;
+ 17      report.reading = {now, temperatureC, relativeHumidity, light.valid ? light.value : NOT_MEASURED};
+ 18      report.temperatureEvent = temperature_.update(temperatureC, now);
+ 19      if (humidity.valid) {
+ 20          report.dewPointC = dewPointC(temperatureC, relativeHumidity);
+ 21          report.absoluteHumidity = absoluteHumidity(temperatureC, relativeHumidity);
+ 22          report.condensation = condensationRisk(temperatureC, report.dewPointC, monitoring::CONDENSATION_MARGIN_C);
+ 23          report.humidityEvent = humidity_.update(relativeHumidity, now);
+ 24      } else {
+ 25          report.dewPointC = NOT_MEASURED;
+ 26          report.absoluteHumidity = NOT_MEASURED;
+ 27      }
+ 28      kinetic_.add(temperatureC, now);
+ 29      const Severity current = std::max(temperature_.state().severity, humidity_.state().severity);
+ 30      report.severityChanged = current != severity_;
+ 31      severity_ = current;
+ 32      report.severity = current;
+ 33      report.meanKineticC = kinetic_.value(now);
+ 34      report.nextIntervalS = intervalFor(current);
+ 35      return report;
+ 36  }
+ 37  
+ 38  IndicatorState AlarmPolicy::evaluate(Severity severity, bool batteryLow, bool buzzerEnabled, std::uint32_t nowS,
+ 39                                       std::uint32_t uptimeMs) {
+ 40      if (severity == Severity::None) {
+ 41          mutedUntil_ = 0;
+ 42          return {batteryLow && shortFlash(uptimeMs, alarm::LOW_BATTERY_BLINK_MS), false};
+ 43      }
+ 44      if (severity == Severity::Warning) {
+ 45          return {blinkPhase(uptimeMs, alarm::WARNING_BLINK_MS), false};
+ 46      }
+ 47      const bool led = blinkPhase(uptimeMs, alarm::CRITICAL_BLINK_MS);
+ 48      return {led, led && buzzerEnabled && !muted(nowS)};
+ 49  }
+ 50  
+ 51  bool UploadScheduler::due(std::uint32_t now, std::uint32_t buffered, const CycleReport& report,
+ 52                            std::uint32_t uploadIntervalS) const {
+ 53      if (buffered == 0) {
+ 54          return false;
+ 55      }
+ 56      if (report.severity != Severity::None || report.severityChanged) {
+ 57          return true;
+ 58      }
+ 59      return buffered >= buffering::UPLOAD_BATCH_MAX || lastUpload_ == 0 || now - lastUpload_ >= uploadIntervalS;
+ 60  }
+
+3.7 Фрагменти коду налаштування
+
+У лістингу 5 наведено зміну параметра з перевіркою та збереженням, а також завантаження налаштувань під час увімкнення.
+
+Лістинг 5 – Зміна та завантаження налаштувань (Settings.cpp)
+  1  SettingResult validateSettings(const DeviceSettings& settings) {
+  2      if (settings.temperatureMinC && settings.temperatureMaxC && *settings.temperatureMinC >= *settings.temperatureMaxC) {
+  3          return rejected("t_min must be lower than t_max");
+  4      }
+  5      return accepted();
+  6  }
+  7  
+  8  SettingResult SettingsEditor::set(const std::string& name, const std::string& value) {
+  9      const SettingField* field = findSettingField(name);
+ 10      if (field == nullptr) {
+ 11          return rejected("unknown setting " + name);
+ 12      }
+ 13      DeviceSettings candidate = settings_;
+ 14      const SettingResult assigned = field->assign(candidate, value);
+ 15      if (!assigned.ok) {
+ 16          return assigned;
+ 17      }
+ 18      const SettingResult consistent = validateSettings(candidate);
+ 19      if (!consistent.ok) {
+ 20          return consistent;
+ 21      }
+ 22      settings_ = candidate;
+ 23      if (!repository_.save(settings_)) {
+ 24          return rejected("changed in memory but not saved to flash");
+ 25      }
+ 26      return accepted();
+ 27  }
+ 28  
+ 29  DeviceSettings SettingsRepository::load(const std::string& serialNumber) const {
+ 30      const DeviceSettings fallback = defaultSettings(serialNumber);
+ 31      DeviceSettings settings = fallback;
+ 32      for (const SettingField& field : FIELDS) {
+ 33          const auto stored = store_.get(field.name);
+ 34          if (stored) {
+ 35              DeviceSettings candidate = settings;
+ 36              if (field.assign(candidate, *stored).ok) {
+ 37                  settings = candidate;
+ 38              }
+ 39          }
+ 40      }
+ 41      if (!validateSettings(settings).ok) {
+ 42          settings.temperatureMinC = fallback.temperatureMinC;
+ 43          settings.temperatureMaxC = fallback.temperatureMaxC;
+ 44      }
+ 45      return settings;
+ 46  }
+
+У лістингу 6 наведено прийом конфігурації від сервера: перевірку підпису й часу видачі та застосування змінених параметрів.
+
+Лістинг 6 – Прийом конфігурації від сервера (Protocol.cpp)
+  1  ConfigResult ConfigReceiver::receive(DeviceSettings& settings, const std::string& payload, std::uint32_t now) const {
+  2      const auto message = unseal(payload);
+  3      if (!message || !signer_.verify(topic_, message->body, message->signature)) {
+  4          return rejectedConfig("bad signature");
+  5      }
+  6      const auto update = decodeConfig(message->body);
+  7      if (!update || update->issuedAt == 0) {
+  8          return rejectedConfig("malformed configuration");
+  9      }
+ 10      if (update->issuedAt < settings.configIssuedAt) {
+ 11          return rejectedConfig("stale configuration");
+ 12      }
+ 13      if (update->issuedAt > now + protocol::MAX_CLOCK_SKEW_S) {
+ 14          return rejectedConfig("configuration from the future");
+ 15      }
+ 16      return applyConfig(settings, *update);
+ 17  }
+ 18  
+ 19  ConfigResult applyConfig(DeviceSettings& settings, const ConfigUpdate& update) {
+ 20      DeviceSettings candidate = settings;
+ 21      std::vector<std::string> changed;
+ 22      if (update.measureIntervalS) {
+ 23          const std::uint32_t interval = *update.measureIntervalS;
+ 24          if (interval < limits::MEASURE_INTERVAL_MIN_S || interval > limits::MEASURE_INTERVAL_MAX_S) {
+ 25              return rejectedConfig("measure_interval_s out of range");
+ 26          }
+ 27          if (interval != candidate.measureIntervalS) {
+ 28              candidate.measureIntervalS = interval;
+ 29              changed.emplace_back("interval");
+ 30          }
+ 31      }
+ 32      const ThresholdChange thresholds[] = {
+ 33          {"t_min", update.hasTemperatureMin, update.temperatureMinC, candidate.temperatureMinC},
+ 34          {"t_max", update.hasTemperatureMax, update.temperatureMaxC, candidate.temperatureMaxC},
+ 35          {"rh_max", update.hasHumidityMax, update.humidityMax, candidate.humidityMax},
+ 36      };
+ 37      for (const ThresholdChange& threshold : thresholds) {
+ 38          if (threshold.present && !sameOptional(threshold.incoming, threshold.current)) {
+ 39              threshold.current = threshold.incoming;
+ 40              changed.emplace_back(threshold.name);
+ 41          }
+ 42      }
+ 43      const bool temperatureValid =
+ 44          (!candidate.temperatureMinC || (*candidate.temperatureMinC >= limits::TEMPERATURE_MIN_C &&
+ 45                                          *candidate.temperatureMinC <= limits::TEMPERATURE_MAX_C)) &&
+ 46          (!candidate.temperatureMaxC || (*candidate.temperatureMaxC >= limits::TEMPERATURE_MIN_C &&
+ 47                                          *candidate.temperatureMaxC <= limits::TEMPERATURE_MAX_C));
+ 48      const bool humidityValid =
+ 49          !candidate.humidityMax ||
+ 50          (*candidate.humidityMax >= limits::HUMIDITY_MIN && *candidate.humidityMax <= limits::HUMIDITY_MAX);
+ 51      if (!temperatureValid || !humidityValid) {
+ 52          return rejectedConfig("threshold out of range");
+ 53      }
+ 54      const SettingResult consistent = validateSettings(candidate);
+ 55      if (!consistent.ok) {
+ 56          return rejectedConfig(consistent.message);
+ 57      }
+ 58      candidate.configIssuedAt = std::max(candidate.configIssuedAt, update.issuedAt);
+ 59      settings = candidate;
+ 60      if (changed.empty()) {
+ 61          return {ConfigOutcome::Unchanged, "", {}};
+ 62      }
+ 63      return {ConfigOutcome::Applied, "", changed};
+ 64  }
+
+У лістингу 7 наведено обробку команд консолі.
+
+Лістинг 7 – Консоль команд (CommandConsole.cpp)
+  1  std::string CommandConsole::execute(const std::string& line) {
+  2      if (line.size() > console::MAX_LINE_LENGTH) {
+  3          return "error: line too long";
+  4      }
+  5      const std::vector<std::string> words = splitWords(line);
+  6      if (words.empty()) {
+  7          return "";
+  8      }
+  9      const std::string command = lowercase(words.front());
+ 10      if (command == "help") {
+ 11          return help();
+ 12      }
+ 13      if (command == "show") {
+ 14          return show();
+ 15      }
+ 16      if (command == "get" && words.size() == 2) {
+ 17          const std::string name = lowercase(words[1]);
+ 18          return findSettingField(name) == nullptr ? "error: unknown setting " + name : name + " = " + editor_.describe(name);
+ 19      }
+ 20      if (command == "set") {
+ 21          return set(words);
+ 22      }
+ 23      if (command == "wifi") {
+ 24          return wifi(words);
+ 25      }
+ 26      if (command == "status") {
+ 27          return actions_.status();
+ 28      }
+ 29      if (command == "measure") {
+ 30          return actions_.measureNow();
+ 31      }
+ 32      if (command == "upload") {
+ 33          return actions_.uploadNow();
+ 34      }
+ 35      if (command == "reboot") {
+ 36          actions_.reboot();
+ 37          return "rebooting";
+ 38      }
+ 39      if (command == "factory-reset") {
+ 40          if (words.size() != 2 || words[1] != CONFIRM_WORD) {
+ 41              return "type: factory-reset yes";
+ 42          }
+ 43          actions_.factoryReset();
+ 44          return "settings erased";
+ 45      }
+ 46      return "error: unknown command " + command + ", type help";
+ 47  }
+
+У лістингу 8 наведено перевірку повідомлень модуля на сервері та формування підписаної конфігурації.
+
+Лістинг 8 – Обробка повідомлень модуля на сервері (app/services/device_gateway.py)
+  1  def config_message(device: Device, config: DeviceConfig, now: datetime) -> OutgoingMessage:
+  2      body = DeviceConfigMessage(
+  3          issued_at=int(now.timestamp()),
+  4          measure_interval_s=config.measure_interval_s,
+  5          temperature_min_c=float(config.temperature_min_c) if config.temperature_min_c is not None else None,
+  6          temperature_max_c=float(config.temperature_max_c) if config.temperature_max_c is not None else None,
+  7          humidity_max=float(config.humidity_max) if config.humidity_max is not None else None,
+  8      ).model_dump_json()
+  9      topic = topic_for(device.serial_number, DeviceMessaging.CONFIG)
+ 10      return OutgoingMessage(topic, seal(signing_key(device.token_hash), topic, body))
+ 11  
+ 12  def handle(self, topic: str, payload: bytes, now: datetime) -> OutgoingMessage | None:
+ 13      destination = parse_topic(topic)
+ 14      if destination is None:
+ 15          raise DeviceMessageError("unknown_topic")
+ 16      if len(payload) > DeviceMessaging.PAYLOAD_MAX_BYTES:
+ 17          raise DeviceMessageError("message_too_large")
+ 18      device = self._devices.get_by_serial(destination.serial_number)
+ 19      if device is None:
+ 20          raise DeviceMessageError("unknown_device")
+ 21      try:
+ 22          sealed = unseal(payload.decode("utf-8"))
+ 23      except UnicodeDecodeError as error:
+ 24          raise DeviceMessageError("malformed_message") from error
+ 25      if sealed is None or not verify(signing_key(device.token_hash), topic, sealed):
+ 26          raise DeviceMessageError("invalid_signature")
+ 27      if device.status is not DeviceStatus.ACTIVE or not device.owner.is_active:
+ 28          raise DeviceMessageError("device_inactive")
+ 29      if destination.kind is MessageKind.TELEMETRY:
+ 30          telemetry = self._parse(DeviceTelemetryMessage, sealed.body)
+ 31          self._ensure_fresh(telemetry.sent_at, now)
+ 32          result = self._telemetry.ingest(device, telemetry)
+ 33          logger.info(
+ 34              "Device %s: %s readings accepted, %s duplicates",
+ 35              device.serial_number,
+ 36              result.accepted,
+ 37              result.duplicates,
+ 38          )
+ 39          return config_message(device, result.config, now)
+ 40      status = self._parse(DeviceStatusMessage, sealed.body)
+ 41      self._ensure_fresh(status.sent_at, now)
+ 42      self._telemetry.record_status(device, status)
+ 43      logger.info(
+ 44          "Device %s status: alarm=%s buffered=%s", device.serial_number, status.alarm, status.buffered
+ 45      )
+ 46      return None
+
+3.8 Тестування
+
+Бізнес-логіку та функції налаштування IoT-клієнта перевіряють 97 модульних тестів Unity в 11 наборах. Вони запускаються командою pio test -e native на комп'ютері без плати. Для сховищ і дій консолі використано тестові реалізації інтерфейсів. Прошивку для ESP32 збирає команда pio run -e esp32 (використано 15 % оперативної та 83 % flash-пам'яті). Серверну частину перевіряють 224 автоматизовані тести, серед них 25 нових тестів MQTT-шлюзу. Усі тести завершуються успішно, а в GitHub Actions їх запускає окреме завдання CI. Основні сценарії наведено в таблиці 7.
+
+Таблиця 7 – Перевірені сценарії
+Сценарій | Очікуваний і отриманий результат
+Межі 2–8 °C: 9,0; 9,5; 6,0 °C | Інцидент не відкрито: два показники поспіль недостатньо
+Три показники 9,0–9,5 °C за межі 8 °C | Інцидент рівня «попередження», відхилення 1,5 °C
+Три показники до 12 °C; 9 °C протягом 31 хв | Рівень «критичний» (відхилення 4 °C; тривалість понад 30 хв)
+−0,5 °C для препарату 2–8 °C | Критичний рівень через замерзання
+Після 9 °C: 7,8 °C, потім 7,4 °C | Інцидент закрито лише за 7,4 °C (гістерезис 0,5 °C)
+MKT для сталої 5 °C; для 20 і 30 °C | 5,00 °C; 26,26 °C – вище за середнє арифметичне 25 °C
+Три години по 4 °C і година 25 °C | MKT 14,92 °C за середнього арифметичного 9,25 °C
+Точка роси й абсолютна вологість для 25 °C і 60 % | 16,69 °C і 13,78 г/м³, як у довідкових таблицях
+Вибірки 5,0; 5,2; 42,0; 5,4; 5,2 °C | Викид 42 °C відкинуто, результат 5,2 °C
+Перезапис і пошкодження запису буфера | Найстаріший запис замінено, пошкоджений пропущено
+Підпис для токена device-token | Збігається на модулі (C++) і сервері (Python)
+Конфігурація з чужим або старим підписом | Відхилено, налаштування не змінено
+set t_min 30 за t_max 25 | Помилка, значення не збережено
+show після set token … | Токен показано як ********
+Повідомлення, надіслане 10 хв тому | Сервер відхилив як застаріле
+Зміна інтервалу через API за недоступного брокера | Відповідь 200, помилку доставки записано в журнал
+
+Після завершення коду виконано огляд, який виявив шість недоліків. Усі їх виправлено, а зміни протоколу та серверної частини покрито новими тестами:
+– модуль підключався до брокера до синхронізації часу й відхиляв конфігурацію;
+– без синхронізованого часу не працювала локальна сигналізація;
+– в енергозберігаючому режимі модуль не отримував відповідь сервера;
+– серійні номери з символами «/», «+», «#» ламали теми MQTT;
+– зміна пристрою через API чекала на брокер;
+– дві конфігурації, видані в одну секунду, оброблялися неправильно.
+Поточні обмеження: автентифікацію пристрою на брокері за клієнтським сертифікатом не реалізовано, справжність повідомлень забезпечує підпис HMAC; налаштування Wi-Fi виконуються через консоль, а не через вебпортал точки доступу; модуль у симуляторі Wokwi працює з публічним брокером.
+
+4 ВИСНОВКИ
+
+У лабораторній роботі розроблено програмне забезпечення IoT-модуля LikoLens на платформі ESP32. Модуль вимірює температуру, вологість, освітленість і заряд акумулятора, фільтрує вимірювання, обчислює точку роси, абсолютну вологість і середню кінетичну температуру, виявляє інциденти з гістерезисом і подає світловий та звуковий сигнал навіть без зв'язку.
+Реалізовано функції налаштування: консоль команд із перевіркою значень, збереження налаштувань в енергонезалежній пам'яті, кнопку та віддалене налаштування сервером. Взаємодію із сервером побудовано на MQTT з TLS і підписом HMAC-SHA256, а серверну частину доповнено MQTT-шлюзом. Створено UML-діаграми прецедентів і діяльності.
+Відокремлення бізнес-логіки від заліза дало змогу перевірити її 97 модульними тестами на комп'ютері; разом із 224 тестами сервера всі тести завершуються успішно.
+
+ДОДАТОК А
+
+Відеозапис
+Відеозапис презентації результатів лабораторної роботи: [посилання на відео буде додано після завантаження на YouTube]
+Хронологічний опис відеозапису:
+00:00 – Вступ: тема та мета лабораторної роботи
+00:30 – Архітектура програмного забезпечення та схема модуля в Wokwi
+01:30 – Налаштування модуля через консоль: help, set, show, перевірка значень
+02:40 – Вимірювання: фільтрація, точка роси та MKT на дисплеї й у консолі
+03:40 – Порушення температури: попередження, критичний рівень, вимкнення звуку, гістерезис
+05:00 – Надсилання телеметрії через MQTT з TLS і прийом на сервері
+06:00 – Зміна меж на сервері та отримання підписаної конфігурації модулем
+06:50 – Модульні тести бізнес-логіки та функцій налаштування прошивки
+07:50 – Тести MQTT-шлюзу серверної частини
+08:30 – Висновки
+
+ДОДАТОК Б
+
+Програмний код
+Повний програмний код IoT-клієнта та серверної частини розміщується в GitHub-репозиторії: https://github.com/NureYaroshenkoRostyslav/arkpz-pzpi-24-5-yaroshenko-rostyslav/tree/main/Task4. Нижче наведено основні файли.
+
+Лістинг 9 – Константи (firmware/lib/likolens_core/src/Constants.h)
+  1  #pragma once
+  2  
+  3  #include <cstddef>
+  4  #include <cstdint>
+  5  
+  6  namespace likolens {
+  7  
+  8  namespace firmware {
+  9  constexpr const char* VERSION = "1.0.0";
+ 10  constexpr const char* SERIAL_PREFIX = "LL-ESP32-";
+ 11  }
+ 12  
+ 13  namespace sampling {
+ 14  constexpr std::size_t SAMPLES_PER_READING = 5;
+ 15  constexpr std::uint32_t SAMPLE_SPACING_MS = 2100;
+ 16  constexpr float TEMPERATURE_MAX_SPREAD_C = 1.0F;
+ 17  constexpr float HUMIDITY_MAX_SPREAD = 5.0F;
+ 18  constexpr float LIGHT_MAX_SPREAD_RATIO = 0.25F;
+ 19  constexpr std::size_t MIN_VALID_SAMPLES = 2;
+ 20  }
+ 21  
+ 22  namespace limits {
+ 23  constexpr float TEMPERATURE_MIN_C = -40.0F;
+ 24  constexpr float TEMPERATURE_MAX_C = 80.0F;
+ 25  constexpr float HUMIDITY_MIN = 0.0F;
+ 26  constexpr float HUMIDITY_MAX = 100.0F;
+ 27  constexpr float LIGHT_MAX_LUX = 200000.0F;
+ 28  constexpr std::uint32_t MEASURE_INTERVAL_MIN_S = 10;
+ 29  constexpr std::uint32_t MEASURE_INTERVAL_MAX_S = 3600;
+ 30  constexpr std::uint32_t UPLOAD_INTERVAL_MAX_S = 6 * 3600;
+ 31  constexpr float CALIBRATION_OFFSET_MAX_C = 5.0F;
+ 32  constexpr float CALIBRATION_OFFSET_MAX_RH = 10.0F;
+ 33  constexpr std::uint32_t BROKER_PORT_MAX = 65535;
+ 34  constexpr std::size_t SSID_MAX_LENGTH = 32;
+ 35  constexpr std::size_t PASSWORD_MAX_LENGTH = 64;
+ 36  constexpr std::size_t HOST_MAX_LENGTH = 64;
+ 37  constexpr std::size_t TOKEN_MAX_LENGTH = 128;
+ 38  constexpr std::size_t SERIAL_MAX_LENGTH = 64;
+ 39  }
+ 40  
+ 41  namespace defaults {
+ 42  constexpr std::uint32_t MEASURE_INTERVAL_S = 60;
+ 43  constexpr std::uint32_t UPLOAD_INTERVAL_S = 60;
+ 44  constexpr float TEMPERATURE_MIN_C = 15.0F;
+ 45  constexpr float TEMPERATURE_MAX_C = 25.0F;
+ 46  constexpr float HUMIDITY_MAX = 60.0F;
+ 47  constexpr const char* BROKER_HOST = "broker.emqx.io";
+ 48  constexpr std::uint32_t BROKER_PORT = 8883;
+ 49  constexpr const char* API_URL = "https://api.likolens.app/api/v1/telemetry";
+ 50  constexpr const char* WIFI_SSID = "Wokwi-GUEST";
+ 51  constexpr const char* TIMEZONE = "EET-2EEST,M3.5.0/3,M10.5.0/4";
+ 52  }
+ 53  
+ 54  namespace monitoring {
+ 55  constexpr std::size_t CONFIRM_READINGS = 3;
+ 56  constexpr float HYSTERESIS_C = 0.5F;
+ 57  constexpr float HYSTERESIS_RH = 2.0F;
+ 58  constexpr float CRITICAL_DEVIATION_C = 2.0F;
+ 59  constexpr float CRITICAL_DEVIATION_RH = 10.0F;
+ 60  constexpr std::uint32_t CRITICAL_DURATION_S = 30 * 60;
+ 61  constexpr float COLD_CHAIN_MIN_C = 2.0F;
+ 62  constexpr float FREEZE_POINT_C = 0.0F;
+ 63  constexpr std::uint32_t EXCURSION_INTERVAL_S = 15;
+ 64  constexpr float CONDENSATION_MARGIN_C = 2.0F;
+ 65  }
+ 66  
+ 67  namespace kinetics {
+ 68  constexpr double ACTIVATION_ENERGY_J_PER_MOL = 83144.0;
+ 69  constexpr double GAS_CONSTANT_J_PER_MOL_K = 8.3144;
+ 70  constexpr double KELVIN_OFFSET = 273.15;
+ 71  constexpr std::size_t WINDOW_HOURS = 24;
+ 72  constexpr std::uint32_t SECONDS_PER_HOUR = 3600;
+ 73  }
+ 74  
+ 75  namespace psychrometrics {
+ 76  constexpr float MAGNUS_A = 17.62F;
+ 77  constexpr float MAGNUS_B_C = 243.12F;
+ 78  constexpr float SATURATION_PRESSURE_HPA = 6.112F;
+ 79  constexpr float WATER_VAPOUR_FACTOR = 216.74F;
+ 80  }
+ 81  
+ 82  namespace light {
+ 83  constexpr float GAMMA = 0.7F;
+ 84  constexpr float RESISTANCE_AT_10_LUX_OHM = 50000.0F;
+ 85  constexpr float SERIES_RESISTOR_OHM = 10000.0F;
+ 86  constexpr float REFERENCE_LUX = 10.0F;
+ 87  }
+ 88  
+ 89  namespace battery {
+ 90  constexpr float DIVIDER_RATIO = 2.0F;
+ 91  constexpr float SMOOTHING = 0.3F;
+ 92  constexpr std::uint8_t LOW_PERCENT = 15;
+ 93  constexpr float EMPTY_V = 3.0F;
+ 94  constexpr float FULL_V = 4.2F;
+ 95  }
+ 96  
+ 97  namespace adc {
+ 98  constexpr std::uint32_t MAX_VALUE = 4095;
+ 99  constexpr float REFERENCE_V = 3.3F;
+100  }
+101  
+102  namespace buffering {
+103  constexpr std::uint32_t CAPACITY = 72 * 60;
+104  constexpr std::size_t UPLOAD_BATCH_MAX = 30;
+105  constexpr std::uint32_t FILE_MAGIC = 0x4C4B4C42;
+106  constexpr std::uint16_t FILE_VERSION = 1;
+107  constexpr const char* FILE_PATH = "/readings.bin";
+108  }
+109  
+110  namespace network {
+111  constexpr std::uint32_t BACKOFF_BASE_MS = 2000;
+112  constexpr std::uint32_t BACKOFF_MAX_MS = 5 * 60 * 1000;
+113  constexpr float BACKOFF_JITTER = 0.2F;
+114  constexpr std::uint32_t BACKOFF_MAX_SHIFT = 16;
+115  constexpr std::uint32_t WIFI_CONNECT_TIMEOUT_MS = 15000;
+116  constexpr std::uint32_t TIME_SYNC_TIMEOUT_MS = 15000;
+117  constexpr std::uint32_t HTTP_TIMEOUT_MS = 10000;
+118  constexpr std::uint32_t CONFIG_WAIT_MS = 5000;
+119  constexpr std::size_t MQTT_BUFFER_BYTES = 8192;
+120  constexpr std::uint16_t MQTT_KEEPALIVE_S = 60;
+121  constexpr const char* NTP_PRIMARY = "pool.ntp.org";
+122  constexpr const char* NTP_SECONDARY = "time.google.com";
+123  constexpr std::uint32_t VALID_TIME_AFTER = 1700000000;
+124  constexpr const char* DEVICE_TOKEN_HEADER = "X-Device-Token";
+125  }
+126  
+127  namespace protocol {
+128  constexpr const char* TOPIC_ROOT = "likolens/v1/devices/";
+129  constexpr const char* TELEMETRY_TOPIC = "/telemetry";
+130  constexpr const char* STATUS_TOPIC = "/status";
+131  constexpr const char* CONFIG_TOPIC = "/config";
+132  constexpr char SIGNATURE_SEPARATOR = '\n';
+133  constexpr std::size_t SIGNATURE_HEX_LENGTH = 64;
+134  constexpr std::uint32_t MAX_CLOCK_SKEW_S = 300;
+135  }
+136  
+137  namespace alarm {
+138  constexpr std::uint32_t MUTE_DURATION_S = 30 * 60;
+139  constexpr std::uint32_t WARNING_BLINK_MS = 1000;
+140  constexpr std::uint32_t CRITICAL_BLINK_MS = 200;
+141  constexpr std::uint32_t LOW_BATTERY_BLINK_MS = 3000;
+142  }
+143  
+144  namespace button {
+145  constexpr std::uint32_t DEBOUNCE_MS = 40;
+146  constexpr std::uint32_t LONG_PRESS_MS = 3000;
+147  constexpr std::uint32_t FACTORY_RESET_MS = 10000;
+148  }
+149  
+150  namespace console {
+151  constexpr std::size_t MAX_LINE_LENGTH = 200;
+152  constexpr const char* MASK = "********";
+153  }
+154  
+155  namespace pins {
+156  constexpr std::uint8_t DHT = 15;
+157  constexpr std::uint8_t LIGHT = 34;
+158  constexpr std::uint8_t BATTERY = 35;
+159  constexpr std::uint8_t LED_ALARM = 26;
+160  constexpr std::uint8_t LED_STATUS = 27;
+161  constexpr std::uint8_t BUZZER = 25;
+162  constexpr std::uint8_t BUTTON = 4;
+163  }
+164  
+165  namespace display {
+166  constexpr std::uint8_t WIDTH = 128;
+167  constexpr std::uint8_t HEIGHT = 64;
+168  constexpr std::uint8_t ADDRESS = 0x3C;
+169  }
+170  
+171  }
+
+Лістинг 10 – Виявлення інцидентів (firmware/lib/likolens_core/src/ExcursionDetector.cpp)
+  1  #include "ExcursionDetector.h"
+  2  
+  3  #include <algorithm>
+  4  
+  5  #include "Constants.h"
+  6  
+  7  namespace likolens {
+  8  
+  9  namespace {
+ 10  
+ 11  constexpr ExcursionState IDLE{Severity::None, 0, 0, 0.0F};
+ 12  
+ 13  }
+ 14  
+ 15  ExcursionDetector::ExcursionDetector(const ExcursionRules& rules)
+ 16      : rules_(rules), state_(IDLE), outsideStreak_(0), firstOutsideAt_(0), pendingDeviation_(0.0F),
+ 17        pendingFrozen_(false) {}
+ 18  
+ 19  void ExcursionDetector::reconfigure(const ExcursionRules& rules) {
+ 20      rules_ = rules;
+ 21  }
+ 22  
+ 23  const ExcursionState& ExcursionDetector::state() const {
+ 24      return state_;
+ 25  }
+ 26  
+ 27  bool ExcursionDetector::active() const {
+ 28      return state_.severity != Severity::None;
+ 29  }
+ 30  
+ 31  float ExcursionDetector::deviation(float value) const {
+ 32      if (rules_.max && value > *rules_.max) {
+ 33          return value - *rules_.max;
+ 34      }
+ 35      if (rules_.min && value < *rules_.min) {
+ 36          return *rules_.min - value;
+ 37      }
+ 38      return 0.0F;
+ 39  }
+ 40  
+ 41  bool ExcursionDetector::insideRecoveryBand(float value) const {
+ 42      const bool belowMax = !rules_.max || value <= *rules_.max - rules_.hysteresis;
+ 43      const bool aboveMin = !rules_.min || value >= *rules_.min + rules_.hysteresis;
+ 44      return belowMax && aboveMin;
+ 45  }
+ 46  
+ 47  bool ExcursionDetector::isFrozen(float value) const {
+ 48      return rules_.freezeBelow && value <= *rules_.freezeBelow;
+ 49  }
+ 50  
+ 51  Severity ExcursionDetector::classify(float maxDeviation, std::uint32_t durationS, bool frozen) const {
+ 52      if (frozen || maxDeviation > rules_.criticalDeviation || durationS > rules_.criticalDurationS) {
+ 53          return Severity::Critical;
+ 54      }
+ 55      return Severity::Warning;
+ 56  }
+ 57  
+ 58  ExcursionEvent ExcursionDetector::update(float value, std::uint32_t now) {
+ 59      if (active()) {
+ 60          return track(value, now);
+ 61      }
+ 62      const float current = deviation(value);
+ 63      if (current <= 0.0F) {
+ 64          outsideStreak_ = 0;
+ 65          pendingDeviation_ = 0.0F;
+ 66          pendingFrozen_ = false;
+ 67          return ExcursionEvent::None;
+ 68      }
+ 69      if (outsideStreak_ == 0) {
+ 70          firstOutsideAt_ = now;
+ 71      }
+ 72      ++outsideStreak_;
+ 73      pendingDeviation_ = std::max(pendingDeviation_, current);
+ 74      pendingFrozen_ = pendingFrozen_ || isFrozen(value);
+ 75      if (outsideStreak_ < rules_.confirmReadings) {
+ 76          return ExcursionEvent::None;
+ 77      }
+ 78      const std::uint32_t duration = now - firstOutsideAt_;
+ 79      state_ = {classify(pendingDeviation_, duration, pendingFrozen_), firstOutsideAt_, duration, pendingDeviation_};
+ 80      outsideStreak_ = 0;
+ 81      return ExcursionEvent::Started;
+ 82  }
+ 83  
+ 84  ExcursionEvent ExcursionDetector::track(float value, std::uint32_t now) {
+ 85      if (insideRecoveryBand(value)) {
+ 86          state_ = IDLE;
+ 87          pendingDeviation_ = 0.0F;
+ 88          pendingFrozen_ = false;
+ 89          return ExcursionEvent::Cleared;
+ 90      }
+ 91      pendingFrozen_ = pendingFrozen_ || isFrozen(value);
+ 92      state_.maxDeviation = std::max(state_.maxDeviation, deviation(value));
+ 93      state_.durationS = now - state_.startedAt;
+ 94      const Severity previous = state_.severity;
+ 95      state_.severity = std::max(previous, classify(state_.maxDeviation, state_.durationS, pendingFrozen_));
+ 96      return state_.severity != previous ? ExcursionEvent::Escalated : ExcursionEvent::None;
+ 97  }
+ 98  
+ 99  ExcursionRules temperatureRules(std::optional<float> min, std::optional<float> max) {
+100      using namespace monitoring;
+101      std::optional<float> freezeBelow;
+102      if (min && *min >= COLD_CHAIN_MIN_C) {
+103          freezeBelow = FREEZE_POINT_C;
+104      }
+105      return {min, max, CONFIRM_READINGS, HYSTERESIS_C, CRITICAL_DEVIATION_C, CRITICAL_DURATION_S, freezeBelow};
+106  }
+107  
+108  ExcursionRules humidityRules(std::optional<float> max) {
+109      using namespace monitoring;
+110      return {std::nullopt, max, CONFIRM_READINGS, HYSTERESIS_RH, CRITICAL_DEVIATION_RH, CRITICAL_DURATION_S,
+111              std::nullopt};
+112  }
+113  
+114  const char* severityName(Severity severity) {
+115      switch (severity) {
+116          case Severity::Warning:
+117              return "warning";
+118          case Severity::Critical:
+119              return "critical";
+120          case Severity::None:
+121              break;
+122      }
+123      return "normal";
+124  }
+125  
+126  }
+
+Лістинг 11 – Обробка вимірювань (firmware/lib/likolens_core/src/MonitorEngine.cpp)
+  1  #include "MonitorEngine.h"
+  2  
+  3  #include <algorithm>
+  4  #include <cmath>
+  5  #include <limits>
+  6  
+  7  #include "Constants.h"
+  8  #include "Environment.h"
+  9  
+ 10  namespace likolens {
+ 11  
+ 12  namespace {
+ 13  
+ 14  constexpr float NOT_MEASURED = std::numeric_limits<float>::quiet_NaN();
+ 15  
+ 16  bool blinkPhase(std::uint32_t uptimeMs, std::uint32_t periodMs) {
+ 17      return uptimeMs % periodMs < periodMs / 2;
+ 18  }
+ 19  
+ 20  bool shortFlash(std::uint32_t uptimeMs, std::uint32_t periodMs) {
+ 21      return uptimeMs % periodMs < alarm::CRITICAL_BLINK_MS;
+ 22  }
+ 23  
+ 24  }
+ 25  
+ 26  MonitorEngine::MonitorEngine(const DeviceSettings& settings)
+ 27      : settings_(settings),
+ 28        temperatureFilter_(sampling::TEMPERATURE_MAX_SPREAD_C, sampling::MIN_VALID_SAMPLES),
+ 29        humidityFilter_(sampling::HUMIDITY_MAX_SPREAD, sampling::MIN_VALID_SAMPLES),
+ 30        lightFilter_(sampling::LIGHT_MAX_SPREAD_RATIO, sampling::MIN_VALID_SAMPLES),
+ 31        temperature_(temperatureRules(settings.temperatureMinC, settings.temperatureMaxC)),
+ 32        humidity_(humidityRules(settings.humidityMax)),
+ 33        kinetic_(),
+ 34        severity_(Severity::None) {}
+ 35  
+ 36  void MonitorEngine::reconfigure(const DeviceSettings& settings) {
+ 37      settings_ = settings;
+ 38      temperature_.reconfigure(temperatureRules(settings.temperatureMinC, settings.temperatureMaxC));
+ 39      humidity_.reconfigure(humidityRules(settings.humidityMax));
+ 40  }
+ 41  
+ 42  Severity MonitorEngine::severity() const {
+ 43      return severity_;
+ 44  }
+ 45  
+ 46  const ExcursionState& MonitorEngine::temperatureState() const {
+ 47      return temperature_.state();
+ 48  }
+ 49  
+ 50  const ExcursionState& MonitorEngine::humidityState() const {
+ 51      return humidity_.state();
+ 52  }
+ 53  
+ 54  std::optional<float> MonitorEngine::meanKineticC(std::uint32_t now) const {
+ 55      return kinetic_.value(now);
+ 56  }
+ 57  
+ 58  std::uint32_t MonitorEngine::intervalFor(Severity severity) const {
+ 59      if (severity == Severity::None) {
+ 60          return settings_.measureIntervalS;
+ 61      }
+ 62      return std::min(settings_.measureIntervalS, monitoring::EXCURSION_INTERVAL_S);
+ 63  }
+ 64  
+ 65  CycleReport MonitorEngine::process(const RawSamples& samples, std::uint32_t now) {
+ 66      CycleReport report{};
+ 67      report.severity = severity_;
+ 68      report.nextIntervalS = intervalFor(severity_);
+ 69      report.meanKineticC = kinetic_.value(now);
+ 70      const FilterResult temperature = temperatureFilter_.reduce(samples.temperatureC, samples.count);
+ 71      if (!temperature.valid) {
+ 72          return report;
+ 73      }
+ 74      const FilterResult humidity = humidityFilter_.reduce(samples.humidity, samples.count);
+ 75      const FilterResult light = lightFilter_.reduce(samples.lightLux, samples.count);
+ 76      const float temperatureC = temperature.value + settings_.temperatureOffsetC;
+ 77      const float relativeHumidity =
+ 78          humidity.valid ? std::clamp(humidity.value + settings_.humidityOffset, limits::HUMIDITY_MIN, limits::HUMIDITY_MAX)
+ 79                         : NOT_MEASURED;
+ 80      report.valid = true;
+ 81      report.reading = {now, temperatureC, relativeHumidity, light.valid ? light.value : NOT_MEASURED};
+ 82      report.temperatureEvent = temperature_.update(temperatureC, now);
+ 83      if (humidity.valid) {
+ 84          report.dewPointC = dewPointC(temperatureC, relativeHumidity);
+ 85          report.absoluteHumidity = absoluteHumidity(temperatureC, relativeHumidity);
+ 86          report.condensation = condensationRisk(temperatureC, report.dewPointC, monitoring::CONDENSATION_MARGIN_C);
+ 87          report.humidityEvent = humidity_.update(relativeHumidity, now);
+ 88      } else {
+ 89          report.dewPointC = NOT_MEASURED;
+ 90          report.absoluteHumidity = NOT_MEASURED;
+ 91      }
+ 92      kinetic_.add(temperatureC, now);
+ 93      const Severity current = std::max(temperature_.state().severity, humidity_.state().severity);
+ 94      report.severityChanged = current != severity_;
+ 95      severity_ = current;
+ 96      report.severity = current;
+ 97      report.meanKineticC = kinetic_.value(now);
+ 98      report.nextIntervalS = intervalFor(current);
+ 99      return report;
+100  }
+101  
+102  AlarmPolicy::AlarmPolicy() : mutedUntil_(0) {}
+103  
+104  void AlarmPolicy::mute(std::uint32_t now) {
+105      mutedUntil_ = now + alarm::MUTE_DURATION_S;
+106  }
+107  
+108  bool AlarmPolicy::muted(std::uint32_t now) const {
+109      return now < mutedUntil_;
+110  }
+111  
+112  IndicatorState AlarmPolicy::evaluate(Severity severity, bool batteryLow, bool buzzerEnabled, std::uint32_t nowS,
+113                                       std::uint32_t uptimeMs) {
+114      if (severity == Severity::None) {
+115          mutedUntil_ = 0;
+116          return {batteryLow && shortFlash(uptimeMs, alarm::LOW_BATTERY_BLINK_MS), false};
+117      }
+118      if (severity == Severity::Warning) {
+119          return {blinkPhase(uptimeMs, alarm::WARNING_BLINK_MS), false};
+120      }
+121      const bool led = blinkPhase(uptimeMs, alarm::CRITICAL_BLINK_MS);
+122      return {led, led && buzzerEnabled && !muted(nowS)};
+123  }
+124  
+125  UploadScheduler::UploadScheduler() : lastUpload_(0) {}
+126  
+127  bool UploadScheduler::due(std::uint32_t now, std::uint32_t buffered, const CycleReport& report,
+128                            std::uint32_t uploadIntervalS) const {
+129      if (buffered == 0) {
+130          return false;
+131      }
+132      if (report.severity != Severity::None || report.severityChanged) {
+133          return true;
+134      }
+135      return buffered >= buffering::UPLOAD_BATCH_MAX || lastUpload_ == 0 || now - lastUpload_ >= uploadIntervalS;
+136  }
+137  
+138  void UploadScheduler::uploaded(std::uint32_t now) {
+139      lastUpload_ = now;
+140  }
+141  
+142  Backoff::Backoff(std::uint32_t baseMs, std::uint32_t maxMs, float jitter)
+143      : baseMs_(baseMs), maxMs_(maxMs), jitter_(jitter), attempts_(0) {}
+144  
+145  std::uint32_t Backoff::nextDelayMs(float random01) {
+146      const std::uint32_t shift = std::min(attempts_, network::BACKOFF_MAX_SHIFT);
+147      const std::uint64_t exponential = static_cast<std::uint64_t>(baseMs_) << shift;
+148      const auto capped = static_cast<float>(std::min<std::uint64_t>(exponential, maxMs_));
+149      ++attempts_;
+150      const float factor = 1.0F - jitter_ * std::clamp(random01, 0.0F, 1.0F);
+151      return static_cast<std::uint32_t>(std::lround(capped * factor));
+152  }
+153  
+154  void Backoff::reset() {
+155      attempts_ = 0;
+156  }
+157  
+158  std::uint32_t Backoff::attempts() const {
+159      return attempts_;
+160  }
+161  
+162  }
+
+Лістинг 12 – Протокол обміну (firmware/lib/likolens_core/src/Protocol.cpp)
+  1  #include "Protocol.h"
+  2  
+  3  #include <ArduinoJson.h>
+  4  
+  5  #include <algorithm>
+  6  #include <cmath>
+  7  #include <cstdio>
+  8  #include <utility>
+  9  
+ 10  #include "Constants.h"
+ 11  
+ 12  namespace likolens {
+ 13  
+ 14  namespace {
+ 15  
+ 16  constexpr std::uint32_t SECONDS_PER_DAY = 86400;
+ 17  constexpr std::int64_t DAYS_PER_ERA = 146097;
+ 18  constexpr std::int64_t UNIX_EPOCH_DAYS = 719468;
+ 19  constexpr std::size_t ISO_BUFFER = 40;
+ 20  constexpr float DECIMAL_SCALE = 100.0F;
+ 21  
+ 22  struct CivilDate {
+ 23      std::int64_t year;
+ 24      unsigned month;
+ 25      unsigned day;
+ 26  };
+ 27  
+ 28  CivilDate civilFromDays(std::int64_t days) {
+ 29      days += UNIX_EPOCH_DAYS;
+ 30      const std::int64_t era = (days >= 0 ? days : days - (DAYS_PER_ERA - 1)) / DAYS_PER_ERA;
+ 31      const auto dayOfEra = static_cast<unsigned>(days - era * DAYS_PER_ERA);
+ 32      const unsigned yearOfEra = (dayOfEra - dayOfEra / 1460 + dayOfEra / 36524 - dayOfEra / 146096) / 365;
+ 33      const unsigned dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100);
+ 34      const unsigned shiftedMonth = (5 * dayOfYear + 2) / 153;
+ 35      const unsigned day = dayOfYear - (153 * shiftedMonth + 2) / 5 + 1;
+ 36      const unsigned month = shiftedMonth < 10 ? shiftedMonth + 3 : shiftedMonth - 9;
+ 37      const std::int64_t year = static_cast<std::int64_t>(yearOfEra) + era * 400 + (month <= 2 ? 1 : 0);
+ 38      return {year, month, day};
+ 39  }
+ 40  
+ 41  float rounded(float value) {
+ 42      return std::round(value * DECIMAL_SCALE) / DECIMAL_SCALE;
+ 43  }
+ 44  
+ 45  void putMeasurement(JsonObject target, const char* key, float value) {
+ 46      if (std::isfinite(value)) {
+ 47          target[key] = rounded(value);
+ 48      } else {
+ 49          target[key] = nullptr;
+ 50      }
+ 51  }
+ 52  
+ 53  std::string serialize(const JsonDocument& document) {
+ 54      std::string text;
+ 55      serializeJson(document, text);
+ 56      return text;
+ 57  }
+ 58  
+ 59  bool readOptionalNumber(JsonVariantConst value, std::optional<float>& target) {
+ 60      if (value.isNull()) {
+ 61          target.reset();
+ 62          return true;
+ 63      }
+ 64      if (!value.is<float>()) {
+ 65          return false;
+ 66      }
+ 67      target = value.as<float>();
+ 68      return true;
+ 69  }
+ 70  
+ 71  struct ThresholdChange {
+ 72      const char* name;
+ 73      bool present;
+ 74      const std::optional<float>& incoming;
+ 75      std::optional<float>& current;
+ 76  };
+ 77  
+ 78  ConfigResult rejectedConfig(const std::string& reason) {
+ 79      return {ConfigOutcome::Rejected, reason, {}};
+ 80  }
+ 81  
+ 82  bool sameOptional(const std::optional<float>& left, const std::optional<float>& right) {
+ 83      if (left.has_value() != right.has_value()) {
+ 84          return false;
+ 85      }
+ 86      return !left || std::fabs(*left - *right) < 1.0F / DECIMAL_SCALE;
+ 87  }
+ 88  
+ 89  }
+ 90  
+ 91  std::string formatIso8601(std::uint32_t unixTime) {
+ 92      const CivilDate date = civilFromDays(unixTime / SECONDS_PER_DAY);
+ 93      const std::uint32_t seconds = unixTime % SECONDS_PER_DAY;
+ 94      char text[ISO_BUFFER];
+ 95      std::snprintf(text, sizeof(text), "%04lld-%02u-%02uT%02lu:%02lu:%02luZ", static_cast<long long>(date.year),
+ 96                    date.month, date.day, static_cast<unsigned long>(seconds / 3600),
+ 97                    static_cast<unsigned long>(seconds / 60 % 60), static_cast<unsigned long>(seconds % 60));
+ 98      return text;
+ 99  }
+100  
+101  std::string topicFor(const std::string& serialNumber, const char* suffix) {
+102      return std::string(protocol::TOPIC_ROOT) + serialNumber + suffix;
+103  }
+104  
+105  std::string encodeTelemetry(const Reading* readings, std::size_t count, std::uint8_t batteryLevel,
+106                              std::uint32_t sentAt) {
+107      JsonDocument document;
+108      document["sent_at"] = sentAt;
+109      document["battery_level"] = batteryLevel;
+110      document["firmware_version"] = firmware::VERSION;
+111      JsonArray items = document["readings"].to<JsonArray>();
+112      for (std::size_t index = 0; index < count; ++index) {
+113          JsonObject item = items.add<JsonObject>();
+114          item["measured_at"] = formatIso8601(readings[index].measuredAt);
+115          putMeasurement(item, "temperature_c", readings[index].temperatureC);
+116          putMeasurement(item, "humidity", readings[index].humidity);
+117          putMeasurement(item, "light_lux", readings[index].lightLux);
+118      }
+119      return serialize(document);
+120  }
+121  
+122  std::string encodeStatus(const DeviceStatus& status, std::uint32_t sentAt) {
+123      JsonDocument document;
+124      document["sent_at"] = sentAt;
+125      document["firmware_version"] = firmware::VERSION;
+126      document["battery_level"] = status.batteryLevel;
+127      document["rssi_dbm"] = status.rssiDbm;
+128      document["uptime_s"] = status.uptimeS;
+129      document["buffered"] = status.buffered;
+130      document["alarm"] = severityName(status.alarm);
+131      if (status.meanKineticC) {
+132          document["mkt_24h_c"] = rounded(*status.meanKineticC);
+133      } else {
+134          document["mkt_24h_c"] = nullptr;
+135      }
+136      return serialize(document);
+137  }
+138  
+139  std::string seal(const MessageSigner& signer, const std::string& topic, const std::string& body) {
+140      return body + protocol::SIGNATURE_SEPARATOR + signer.sign(topic, body);
+141  }
+142  
+143  std::optional<SignedMessage> unseal(const std::string& payload) {
+144      const std::size_t separator = payload.rfind(protocol::SIGNATURE_SEPARATOR);
+145      if (separator == std::string::npos) {
+146          return std::nullopt;
+147      }
+148      std::string signature = payload.substr(separator + 1);
+149      if (signature.size() != protocol::SIGNATURE_HEX_LENGTH) {
+150          return std::nullopt;
+151      }
+152      return SignedMessage{payload.substr(0, separator), std::move(signature)};
+153  }
+154  
+155  std::optional<ConfigUpdate> decodeConfig(const std::string& body) {
+156      JsonDocument document;
+157      if (deserializeJson(document, body) != DeserializationError::Ok || !document.is<JsonObjectConst>()) {
+158          return std::nullopt;
+159      }
+160      const JsonObjectConst object = document.as<JsonObjectConst>();
+161      ConfigUpdate update{};
+162      const JsonVariantConst issuedAt = object["issued_at"];
+163      if (!issuedAt.isNull()) {
+164          if (!issuedAt.is<std::uint32_t>()) {
+165              return std::nullopt;
+166          }
+167          update.issuedAt = issuedAt.as<std::uint32_t>();
+168      }
+169      const JsonVariantConst interval = object["measure_interval_s"];
+170      if (!interval.isNull()) {
+171          if (!interval.is<std::uint32_t>()) {
+172              return std::nullopt;
+173          }
+174          update.measureIntervalS = interval.as<std::uint32_t>();
+175      }
+176      update.hasTemperatureMin = !object["temperature_min_c"].isUnbound();
+177      update.hasTemperatureMax = !object["temperature_max_c"].isUnbound();
+178      update.hasHumidityMax = !object["humidity_max"].isUnbound();
+179      const bool numbersValid = readOptionalNumber(object["temperature_min_c"], update.temperatureMinC) &&
+180                                readOptionalNumber(object["temperature_max_c"], update.temperatureMaxC) &&
+181                                readOptionalNumber(object["humidity_max"], update.humidityMax);
+182      if (!numbersValid) {
+183          return std::nullopt;
+184      }
+185      return update;
+186  }
+187  
+188  ConfigResult applyConfig(DeviceSettings& settings, const ConfigUpdate& update) {
+189      DeviceSettings candidate = settings;
+190      std::vector<std::string> changed;
+191      if (update.measureIntervalS) {
+192          const std::uint32_t interval = *update.measureIntervalS;
+193          if (interval < limits::MEASURE_INTERVAL_MIN_S || interval > limits::MEASURE_INTERVAL_MAX_S) {
+194              return rejectedConfig("measure_interval_s out of range");
+195          }
+196          if (interval != candidate.measureIntervalS) {
+197              candidate.measureIntervalS = interval;
+198              changed.emplace_back("interval");
+199          }
+200      }
+201      const ThresholdChange thresholds[] = {
+202          {"t_min", update.hasTemperatureMin, update.temperatureMinC, candidate.temperatureMinC},
+203          {"t_max", update.hasTemperatureMax, update.temperatureMaxC, candidate.temperatureMaxC},
+204          {"rh_max", update.hasHumidityMax, update.humidityMax, candidate.humidityMax},
+205      };
+206      for (const ThresholdChange& threshold : thresholds) {
+207          if (threshold.present && !sameOptional(threshold.incoming, threshold.current)) {
+208              threshold.current = threshold.incoming;
+209              changed.emplace_back(threshold.name);
+210          }
+211      }
+212      const bool temperatureValid =
+213          (!candidate.temperatureMinC || (*candidate.temperatureMinC >= limits::TEMPERATURE_MIN_C &&
+214                                          *candidate.temperatureMinC <= limits::TEMPERATURE_MAX_C)) &&
+215          (!candidate.temperatureMaxC || (*candidate.temperatureMaxC >= limits::TEMPERATURE_MIN_C &&
+216                                          *candidate.temperatureMaxC <= limits::TEMPERATURE_MAX_C));
+217      const bool humidityValid =
+218          !candidate.humidityMax ||
+219          (*candidate.humidityMax >= limits::HUMIDITY_MIN && *candidate.humidityMax <= limits::HUMIDITY_MAX);
+220      if (!temperatureValid || !humidityValid) {
+221          return rejectedConfig("threshold out of range");
+222      }
+223      const SettingResult consistent = validateSettings(candidate);
+224      if (!consistent.ok) {
+225          return rejectedConfig(consistent.message);
+226      }
+227      candidate.configIssuedAt = std::max(candidate.configIssuedAt, update.issuedAt);
+228      settings = candidate;
+229      if (changed.empty()) {
+230          return {ConfigOutcome::Unchanged, "", {}};
+231      }
+232      return {ConfigOutcome::Applied, "", changed};
+233  }
+234  
+235  ConfigReceiver::ConfigReceiver(const MessageSigner& signer, std::string topic)
+236      : signer_(signer), topic_(std::move(topic)) {}
+237  
+238  ConfigResult ConfigReceiver::receive(DeviceSettings& settings, const std::string& payload, std::uint32_t now) const {
+239      const auto message = unseal(payload);
+240      if (!message || !signer_.verify(topic_, message->body, message->signature)) {
+241          return rejectedConfig("bad signature");
+242      }
+243      const auto update = decodeConfig(message->body);
+244      if (!update || update->issuedAt == 0) {
+245          return rejectedConfig("malformed configuration");
+246      }
+247      if (update->issuedAt < settings.configIssuedAt) {
+248          return rejectedConfig("stale configuration");
+249      }
+250      if (update->issuedAt > now + protocol::MAX_CLOCK_SKEW_S) {
+251          return rejectedConfig("configuration from the future");
+252      }
+253      return applyConfig(settings, *update);
+254  }
+255  
+256  }
+
+Лістинг 13 – Головний модуль (firmware/src/Application.cpp)
+  1  #include "Application.h"
+  2  
+  3  #include <Arduino.h>
+  4  #include <LittleFS.h>
+  5  #include <esp_mac.h>
+  6  #include <esp_random.h>
+  7  
+  8  #include <algorithm>
+  9  #include <cmath>
+ 10  #include <cstdio>
+ 11  
+ 12  #include "Protocol.h"
+ 13  
+ 14  namespace likolens {
+ 15  
+ 16  namespace {
+ 17  
+ 18  constexpr std::uint32_t MS_PER_S = 1000;
+ 19  constexpr std::uint32_t DISPLAY_REFRESH_MS = 1000;
+ 20  constexpr std::size_t STATUS_TEXT = 640;
+ 21  constexpr std::size_t SERIAL_SUFFIX = 8;
+ 22  constexpr const char* NVS_SPACE = "likolens";
+ 23  constexpr const char* PROMPT = "> ";
+ 24  
+ 25  float randomUnit() {
+ 26      return static_cast<float>(esp_random()) / static_cast<float>(UINT32_MAX);
+ 27  }
+ 28  
+ 29  bool isNetworkSetting(const std::string& name) {
+ 30      return name == "ssid" || name == "wifi_pass" || name == "transport" || name == "broker" || name == "port" ||
+ 31             name == "tls" || name == "api_url" || name == "serial" || name == "token" || name == "tz";
+ 32  }
+ 33  
+ 34  std::string joinNames(const std::vector<std::string>& names) {
+ 35      std::string text;
+ 36      for (const std::string& name : names) {
+ 37          text += text.empty() ? name : ", " + name;
+ 38      }
+ 39      return text;
+ 40  }
+ 41  
+ 42  }
+ 43  
+ 44  Application::Application()
+ 45      : store_(NVS_SPACE),
+ 46        repository_(store_),
+ 47        settings_(defaultSettings("")),
+ 48        editor_(settings_, repository_),
+ 49        console_(editor_, *this),
+ 50        battery_(battery::SMOOTHING),
+ 51        button_(button::DEBOUNCE_MS, button::LONG_PRESS_MS, button::FACTORY_RESET_MS),
+ 52        mqtt_(settings_, *this),
+ 53        https_(settings_, *this),
+ 54        engine_(settings_),
+ 55        uplinkBackoff_(network::BACKOFF_BASE_MS, network::BACKOFF_MAX_MS, network::BACKOFF_JITTER),
+ 56        temperatures_{},
+ 57        humidities_{},
+ 58        lights_{},
+ 59        sampleIndex_(0),
+ 60        nextSampleMs_(0),
+ 61        nextMeasureMs_(0),
+ 62        uplinkRetryMs_(0),
+ 63        nextDisplayMs_(0),
+ 64        last_{},
+ 65        lingerUntilMs_(0),
+ 66        sampling_(false),
+ 67        clockSynced_(false),
+ 68        forceUpload_(false),
+ 69        restartRequested_(false) {}
+ 70  
+ 71  void Application::setup() {
+ 72      Serial.begin(115200);
+ 73      pinMode(pins::BUTTON, INPUT_PULLUP);
+ 74      indicators_.begin();
+ 75      display_.begin();
+ 76      display_.message("LikoLens", firmware::VERSION);
+ 77      sensors_.begin();
+ 78      store_.begin();
+ 79      settings_ = repository_.load(defaultSerial());
+ 80      engine_.reconfigure(settings_);
+ 81      network_.configure(settings_);
+ 82      if (!LittleFS.begin(true) || !flash_.begin(buffering::FILE_PATH)) {
+ 83          print("flash storage unavailable, readings are not buffered");
+ 84      }
+ 85      log_ = std::make_unique<ReadingLog>(flash_, buffering::CAPACITY);
+ 86      log_->open();
+ 87      battery_.update(sensors_.batteryVoltage());
+ 88      print(std::string("LikoLens IoT client ") + firmware::VERSION + ", serial " + settings_.serialNumber);
+ 89      print(std::to_string(log_->size()) + " buffered readings restored");
+ 90      if (!isProvisioned(settings_)) {
+ 91          print("device is not provisioned: set ssid, serial and token, type help");
+ 92      }
+ 93      Serial.print(PROMPT);
+ 94  }
+ 95  
+ 96  void Application::loop() {
+ 97      const std::uint32_t nowMs = millis();
+ 98      readConsole();
+ 99      handleButton(nowMs);
+100      tickMeasurement(nowMs);
+101      tickNetwork(nowMs);
+102      refreshOutputs(nowMs);
+103      if (restartRequested_) {
+104          Serial.flush();
+105          delay(MS_PER_S);
+106          ESP.restart();
+107      }
+108  }
+109  
+110  void Application::print(const std::string& text) const {
+111      Serial.println(text.c_str());
+112  }
+113  
+114  std::string Application::defaultSerial() const {
+115      std::uint8_t mac[6]{};
+116      esp_read_mac(mac, ESP_MAC_WIFI_STA);
+117      char suffix[SERIAL_SUFFIX];
+118      std::snprintf(suffix, sizeof(suffix), "%02X%02X", mac[4], mac[5]);
+119      return std::string(firmware::SERIAL_PREFIX) + suffix;
+120  }
+121  
+122  void Application::readConsole() {
+123      while (Serial.available() > 0) {
+124          const char symbol = static_cast<char>(Serial.read());
+125          if (symbol == '\r') {
+126              continue;
+127          }
+128          if (symbol != '\n') {
+129              if (line_.size() <= console::MAX_LINE_LENGTH) {
+130                  line_.push_back(symbol);
+131              }
+132              continue;
+133          }
+134          Serial.println();
+135          const std::string answer = console_.execute(line_);
+136          line_.clear();
+137          if (!answer.empty()) {
+138              print(answer);
+139          }
+140          Serial.print(PROMPT);
+141      }
+142  }
+143  
+144  void Application::handleButton(std::uint32_t nowMs) {
+145      const ButtonEvent event = button_.update(digitalRead(pins::BUTTON) == LOW, nowMs);
+146      if (event == ButtonEvent::ShortPress) {
+147          alarm_.mute(network_.now());
+148          print("alarm sound muted for 30 minutes");
+149      } else if (event == ButtonEvent::LongPress) {
+150          print(uploadNow());
+151      } else if (event == ButtonEvent::FactoryReset) {
+152          factoryReset();
+153      }
+154  }
+155  
+156  void Application::tickMeasurement(std::uint32_t nowMs) {
+157      if (!sampling_) {
+158          if (static_cast<std::int32_t>(nowMs - nextMeasureMs_) < 0) {
+159              return;
+160          }
+161          sampling_ = true;
+162          sampleIndex_ = 0;
+163          nextSampleMs_ = nowMs;
+164      }
+165      if (static_cast<std::int32_t>(nowMs - nextSampleMs_) < 0) {
+166          return;
+167      }
+168      temperatures_[sampleIndex_] = sensors_.temperatureC();
+169      humidities_[sampleIndex_] = sensors_.humidity();
+170      lights_[sampleIndex_] = sensors_.lightLux();
+171      ++sampleIndex_;
+172      nextSampleMs_ = nowMs + sampling::SAMPLE_SPACING_MS;
+173      if (sampleIndex_ == sampling::SAMPLES_PER_READING) {
+174          completeMeasurement(nowMs);
+175      }
+176  }
+177  
+178  void Application::completeMeasurement(std::uint32_t nowMs) {
+179      sampling_ = false;
+180      const bool clockKnown = network_.timeKnown();
+181      if (clockKnown && !clockSynced_) {
+182          engine_ = MonitorEngine(settings_);
+183          clockSynced_ = true;
+184      }
+185      const std::uint32_t now = network_.now();
+186      battery_.update(sensors_.batteryVoltage());
+187      last_ = engine_.process({temperatures_.data(), humidities_.data(), lights_.data(), sampleIndex_}, now);
+188      nextMeasureMs_ = nowMs + last_.nextIntervalS * MS_PER_S;
+189      if (!last_.valid) {
+190          print("[measure] sensor read failed");
+191          return;
+192      }
+193      if (!clockKnown) {
+194          print("[measure] clock is not synchronised, reading is checked locally but not buffered");
+195      } else if (!log_->push(last_.reading)) {
+196          print("[measure] reading was not saved to flash");
+197      }
+198      char text[STATUS_TEXT];
+199      std::snprintf(text, sizeof(text),
+200                    "[measure] %s T=%.2fC RH=%.1f%% light=%.0flx dew=%.1fC MKT24=%.2fC state=%s next=%lus buffered=%lu",
+201                    clockKnown ? formatIso8601(now).c_str() : "--", last_.reading.temperatureC, last_.reading.humidity, last_.reading.lightLux,
+202                    last_.dewPointC, last_.meanKineticC.value_or(NAN), severityName(last_.severity),
+203                    static_cast<unsigned long>(last_.nextIntervalS), static_cast<unsigned long>(log_->size()));
+204      print(text);
+205      if (last_.temperatureEvent != ExcursionEvent::None || last_.humidityEvent != ExcursionEvent::None) {
+206          const ExcursionState& state = engine_.temperatureState().severity != Severity::None ? engine_.temperatureState()
+207                                                                                              : engine_.humidityState();
+208          std::snprintf(text, sizeof(text), "[alarm] %s, max deviation %.2f, duration %lus", severityName(last_.severity),
+209                        state.maxDeviation, static_cast<unsigned long>(state.durationS));
+210          print(text);
+211      }
+212      if (last_.condensation) {
+213          print("[measure] condensation risk: surface is close to the dew point");
+214      }
+215  }
+216  
+217  Uplink& Application::uplink() {
+218      if (settings_.transport == Transport::Https) {
+219          return https_;
+220      }
+221      return mqtt_;
+222  }
+223  
+224  void Application::tickNetwork(std::uint32_t nowMs) {
+225      if (!isProvisioned(settings_)) {
+226          return;
+227      }
+228      Uplink& link = uplink();
+229      const std::uint32_t buffered = log_ ? log_->size() : 0;
+230      const bool due = forceUpload_ || uploads_.due(network_.now(), buffered, last_, settings_.uploadIntervalS);
+231      const bool mayIdle = settings_.powerSave && last_.severity == Severity::None && network_.timeKnown();
+232      if (!due && mayIdle) {
+233          if (network_.connected() && static_cast<std::int32_t>(nowMs - lingerUntilMs_) >= 0) {
+234              link.disconnect();
+235              network_.sleep();
+236          }
+237          if (!network_.connected()) {
+238              return;
+239          }
+240      }
+241      if (!network_.ensureConnected(nowMs) || !network_.timeKnown()) {
+242          return;
+243      }
+244      if (!link.connected()) {
+245          if (static_cast<std::int32_t>(nowMs - uplinkRetryMs_) < 0) {
+246              return;
+247          }
+248          if (!link.connect()) {
+249              uplinkRetryMs_ = nowMs + uplinkBackoff_.nextDelayMs(randomUnit());
+250              print(std::string("[link] ") + link.name() + " connection failed, retry later");
+251              return;
+252          }
+253          uplinkBackoff_.reset();
+254          print(std::string("[link] ") + link.name() + " connected to " +
+255                (settings_.transport == Transport::Mqtt ? settings_.brokerHost : settings_.apiUrl));
+256      }
+257      link.poll();
+258      if (!due) {
+259          return;
+260      }
+261      forceUpload_ = false;
+262      if (uploadBuffered()) {
+263          publishStatus();
+264          uploads_.uploaded(network_.now());
+265      }
+266      lingerUntilMs_ = nowMs + network::CONFIG_WAIT_MS;
+267  }
+268  
+269  bool Application::uploadBuffered() {
+270      std::array<Reading, buffering::UPLOAD_BATCH_MAX> batch{};
+271      std::uint32_t sent = 0;
+272      while (log_->size() > 0) {
+273          const LogSlice slice = log_->peek(batch.data(), batch.size());
+274          if (slice.readings > 0) {
+275              const std::string body = encodeTelemetry(batch.data(), slice.readings,
+276                                                       batteryPercent(battery_.voltage()), network_.now());
+277              if (!uplink().sendTelemetry(body)) {
+278                  print("[upload] failed, readings stay in the buffer");
+279                  return false;
+280              }
+281              sent += slice.readings;
+282          }
+283          log_->drop(slice.slots);
+284      }
+285      print("[upload] sent " + std::to_string(sent) + " readings via " + uplink().name());
+286      return true;
+287  }
+288  
+289  void Application::publishStatus() {
+290      const DeviceStatus status{batteryPercent(battery_.voltage()),
+291                                network_.rssi(),
+292                                millis() / MS_PER_S,
+293                                log_->size(),
+294                                engine_.severity(),
+295                                engine_.meanKineticC(network_.now())};
+296      uplink().sendStatus(encodeStatus(status, network_.now()));
+297  }
+298  
+299  void Application::refreshOutputs(std::uint32_t nowMs) {
+300      const bool batteryLow = battery_.isLow(battery::LOW_PERCENT);
+301      indicators_.show(alarm_.evaluate(engine_.severity(), batteryLow, settings_.buzzerEnabled, network_.now(), nowMs),
+302                       network_.connected() && uplink().connected());
+303      if (static_cast<std::int32_t>(nowMs - nextDisplayMs_) < 0) {
+304          return;
+305      }
+306      nextDisplayMs_ = nowMs + DISPLAY_REFRESH_MS;
+307      display_.show({last_.valid,
+308                     last_.reading.temperatureC,
+309                     last_.reading.humidity,
+310                     last_.reading.lightLux,
+311                     last_.dewPointC,
+312                     engine_.meanKineticC(network_.now()),
+313                     engine_.severity(),
+314                     network_.connected(),
+315                     network_.timeKnown(),
+316                     log_ ? log_->size() : 0,
+317                     batteryPercent(battery_.voltage()),
+318                     alarm_.muted(network_.now()),
+319                     network_.localClock()});
+320  }
+321  
+322  std::string Application::status() {
+323      char text[STATUS_TEXT];
+324      std::snprintf(text, sizeof(text),
+325                    "serial %s, firmware %s\n"
+326                    "time %s, wifi %s (rssi %ld dBm), %s %s\n"
+327                    "last reading: T=%.2fC RH=%.1f%% light=%.0flx dew=%.1fC\n"
+328                    "MKT 24h: %.2fC, state %s%s\n"
+329                    "limits: T %s..%s C, RH max %s %%, interval %lus, upload %lus\n"
+330                    "buffer %lu/%lu, overwritten %lu, battery %u%% (%.2f V)",
+331                    settings_.serialNumber.c_str(), firmware::VERSION,
+332                    network_.timeKnown() ? formatIso8601(network_.now()).c_str() : "unknown",
+333                    network_.connected() ? "connected" : "offline", static_cast<long>(network_.rssi()), uplink().name(),
+334                    uplink().connected() ? "connected" : "offline", last_.reading.temperatureC, last_.reading.humidity,
+335                    last_.reading.lightLux, last_.dewPointC, engine_.meanKineticC(network_.now()).value_or(NAN),
+336                    severityName(engine_.severity()), alarm_.muted(network_.now()) ? " (sound muted)" : "",
+337                    editor_.describe("t_min").c_str(), editor_.describe("t_max").c_str(),
+338                    editor_.describe("rh_max").c_str(), static_cast<unsigned long>(settings_.measureIntervalS),
+339                    static_cast<unsigned long>(settings_.uploadIntervalS), static_cast<unsigned long>(log_->size()),
+340                    static_cast<unsigned long>(log_->capacity()), static_cast<unsigned long>(log_->overwritten()),
+341                    batteryPercent(battery_.voltage()), battery_.voltage());
+342      return text;
+343  }
+344  
+345  std::string Application::measureNow() {
+346      nextMeasureMs_ = millis();
+347      return "measurement started";
+348  }
+349  
+350  std::string Application::uploadNow() {
+351      forceUpload_ = true;
+352      return "upload requested, " + std::to_string(log_->size()) + " readings buffered";
+353  }
+354  
+355  void Application::settingChanged(const std::string& name) {
+356      engine_.reconfigure(settings_);
+357      if (isNetworkSetting(name)) {
+358          uplink().disconnect();
+359          network_.configure(settings_);
+360          uplinkRetryMs_ = 0;
+361          uplinkBackoff_.reset();
+362      }
+363      if (name == "interval") {
+364          nextMeasureMs_ = millis();
+365      }
+366  }
+367  
+368  void Application::reboot() {
+369      restartRequested_ = true;
+370  }
+371  
+372  void Application::factoryReset() {
+373      repository_.erase();
+374      log_->clear();
+375      print("factory reset: settings and buffer erased");
+376      restartRequested_ = true;
+377  }
+378  
+379  void Application::persistAndReconfigure() {
+380      if (!repository_.save(settings_)) {
+381          print("[config] could not save settings to flash");
+382      }
+383      engine_.reconfigure(settings_);
+384  }
+385  
+386  void Application::configApplied(const std::string& source, const std::vector<std::string>& changed) {
+387      persistAndReconfigure();
+388      if (!changed.empty()) {
+389          print("[config] " + source + " changed: " + joinNames(changed));
+390          if (std::find(changed.begin(), changed.end(), "interval") != changed.end()) {
+391              nextMeasureMs_ = millis();
+392          }
+393      }
+394  }
+395  
+396  void Application::signedConfig(const std::string& payload) {
+397      const MessageSigner signer(settings_.deviceToken);
+398      const ConfigReceiver receiver(signer, topicFor(settings_.serialNumber, protocol::CONFIG_TOPIC));
+399      const ConfigResult result = receiver.receive(settings_, payload, network_.now());
+400      if (result.outcome == ConfigOutcome::Rejected) {
+401          print("[config] rejected: " + result.reason);
+402          return;
+403      }
+404      configApplied("server (mqtt)", result.changed);
+405  }
+406  
+407  void Application::trustedConfig(const std::string& body) {
+408      const auto update = decodeConfig(body);
+409      if (!update) {
+410          print("[config] malformed response");
+411          return;
+412      }
+413      const ConfigResult result = applyConfig(settings_, *update);
+414      if (result.outcome == ConfigOutcome::Rejected) {
+415          print("[config] rejected: " + result.reason);
+416          return;
+417      }
+418      configApplied("server (https)", result.changed);
+419  }
+420  
+421  }
+
+Лістинг 14 – Підпис повідомлень на сервері (app/domain/device_messages.py)
+  1  import hashlib
+  2  import hmac
+  3  from dataclasses import dataclass
+  4  from enum import StrEnum
+  5  
+  6  from app.core.constants import DeviceMessaging
+  7  
+  8  
+  9  class MessageKind(StrEnum):
+ 10      TELEMETRY = DeviceMessaging.TELEMETRY
+ 11      STATUS = DeviceMessaging.STATUS
+ 12  
+ 13  
+ 14  @dataclass(frozen=True, slots=True)
+ 15  class DeviceTopic:
+ 16      serial_number: str
+ 17      kind: MessageKind
+ 18  
+ 19  
+ 20  @dataclass(frozen=True, slots=True)
+ 21  class SealedMessage:
+ 22      body: str
+ 23      signature: str
+ 24  
+ 25  
+ 26  def topic_for(serial_number: str, suffix: str) -> str:
+ 27      return f"{DeviceMessaging.TOPIC_ROOT}/{serial_number}/{suffix}"
+ 28  
+ 29  
+ 30  def parse_topic(topic: str) -> DeviceTopic | None:
+ 31      prefix = f"{DeviceMessaging.TOPIC_ROOT}/"
+ 32      if not topic.startswith(prefix):
+ 33          return None
+ 34      parts = topic.removeprefix(prefix).split("/")
+ 35      if len(parts) != 2 or not parts[0] or parts[1] not in MessageKind.__members__.values():
+ 36          return None
+ 37      return DeviceTopic(parts[0], MessageKind(parts[1]))
+ 38  
+ 39  
+ 40  def signing_key(token_hash: str) -> bytes:
+ 41      return bytes.fromhex(token_hash)
+ 42  
+ 43  
+ 44  def sign(key: bytes, topic: str, body: str) -> str:
+ 45      return hmac.new(key, f"{topic}{DeviceMessaging.SEPARATOR}{body}".encode(), hashlib.sha256).hexdigest()
+ 46  
+ 47  
+ 48  def verify(key: bytes, topic: str, message: SealedMessage) -> bool:
+ 49      return hmac.compare_digest(sign(key, topic, message.body), message.signature)
+ 50  
+ 51  
+ 52  def seal(key: bytes, topic: str, body: str) -> str:
+ 53      return f"{body}{DeviceMessaging.SEPARATOR}{sign(key, topic, body)}"
+ 54  
+ 55  
+ 56  def unseal(payload: str) -> SealedMessage | None:
+ 57      body, separator, signature = payload.rpartition(DeviceMessaging.SEPARATOR)
+ 58      if not separator or len(signature) != DeviceMessaging.SIGNATURE_HEX_LENGTH:
+ 59          return None
+ 60      return SealedMessage(body, signature)
+
+Лістинг 15 – Сервіс MQTT-шлюзу (app/services/device_gateway.py)
+  1  import logging
+  2  from dataclasses import dataclass
+  3  from datetime import datetime
+  4  from typing import Protocol
+  5  
+  6  from pydantic import BaseModel, ValidationError
+  7  from sqlalchemy.orm import Session
+  8  
+  9  from app.core.constants import DeviceMessaging
+ 10  from app.core.enums import DeviceStatus
+ 11  from app.domain.device_messages import (
+ 12      MessageKind,
+ 13      parse_topic,
+ 14      seal,
+ 15      signing_key,
+ 16      topic_for,
+ 17      unseal,
+ 18      verify,
+ 19  )
+ 20  from app.models import Device
+ 21  from app.repositories.devices import DeviceRepository
+ 22  from app.schemas.devices import DeviceConfig, DeviceConfigMessage, DeviceStatusMessage, DeviceTelemetryMessage
+ 23  from app.services.devices import TelemetryService
+ 24  
+ 25  logger = logging.getLogger(__name__)
+ 26  
+ 27  
+ 28  class DeviceMessageError(Exception):
+ 29      def __init__(self, reason: str) -> None:
+ 30          super().__init__(reason)
+ 31          self.reason = reason
+ 32  
+ 33  
+ 34  @dataclass(frozen=True, slots=True)
+ 35  class OutgoingMessage:
+ 36      topic: str
+ 37      payload: str
+ 38  
+ 39  
+ 40  class ConfigPublisher(Protocol):
+ 41      def publish(self, message: OutgoingMessage) -> None: ...
+ 42  
+ 43  
+ 44  class NullConfigPublisher:
+ 45      def publish(self, message: OutgoingMessage) -> None:
+ 46          return None
+ 47  
+ 48  
+ 49  def config_message(device: Device, config: DeviceConfig, now: datetime) -> OutgoingMessage:
+ 50      body = DeviceConfigMessage(
+ 51          issued_at=int(now.timestamp()),
+ 52          measure_interval_s=config.measure_interval_s,
+ 53          temperature_min_c=float(config.temperature_min_c) if config.temperature_min_c is not None else None,
+ 54          temperature_max_c=float(config.temperature_max_c) if config.temperature_max_c is not None else None,
+ 55          humidity_max=float(config.humidity_max) if config.humidity_max is not None else None,
+ 56      ).model_dump_json()
+ 57      topic = topic_for(device.serial_number, DeviceMessaging.CONFIG)
+ 58      return OutgoingMessage(topic, seal(signing_key(device.token_hash), topic, body))
+ 59  
+ 60  
+ 61  class DeviceMessageService:
+ 62      def __init__(self, session: Session, telemetry: TelemetryService) -> None:
+ 63          self._devices = DeviceRepository(session)
+ 64          self._telemetry = telemetry
+ 65  
+ 66      def handle(self, topic: str, payload: bytes, now: datetime) -> OutgoingMessage | None:
+ 67          destination = parse_topic(topic)
+ 68          if destination is None:
+ 69              raise DeviceMessageError("unknown_topic")
+ 70          if len(payload) > DeviceMessaging.PAYLOAD_MAX_BYTES:
+ 71              raise DeviceMessageError("message_too_large")
+ 72          device = self._devices.get_by_serial(destination.serial_number)
+ 73          if device is None:
+ 74              raise DeviceMessageError("unknown_device")
+ 75          try:
+ 76              sealed = unseal(payload.decode("utf-8"))
+ 77          except UnicodeDecodeError as error:
+ 78              raise DeviceMessageError("malformed_message") from error
+ 79          if sealed is None or not verify(signing_key(device.token_hash), topic, sealed):
+ 80              raise DeviceMessageError("invalid_signature")
+ 81          if device.status is not DeviceStatus.ACTIVE or not device.owner.is_active:
+ 82              raise DeviceMessageError("device_inactive")
+ 83          if destination.kind is MessageKind.TELEMETRY:
+ 84              telemetry = self._parse(DeviceTelemetryMessage, sealed.body)
+ 85              self._ensure_fresh(telemetry.sent_at, now)
+ 86              result = self._telemetry.ingest(device, telemetry)
+ 87              logger.info(
+ 88                  "Device %s: %s readings accepted, %s duplicates",
+ 89                  device.serial_number,
+ 90                  result.accepted,
+ 91                  result.duplicates,
+ 92              )
+ 93              return config_message(device, result.config, now)
+ 94          status = self._parse(DeviceStatusMessage, sealed.body)
+ 95          self._ensure_fresh(status.sent_at, now)
+ 96          self._telemetry.record_status(device, status)
+ 97          logger.info(
+ 98              "Device %s status: alarm=%s buffered=%s", device.serial_number, status.alarm, status.buffered
+ 99          )
+100          return None
+101  
+102      @staticmethod
+103      def _parse[Message: BaseModel](model: type[Message], body: str) -> Message:
+104          try:
+105              return model.model_validate_json(body)
+106          except ValidationError as error:
+107              raise DeviceMessageError("malformed_message") from error
+108  
+109      @staticmethod
+110      def _ensure_fresh(sent_at: int, now: datetime) -> None:
+111          if abs(now.timestamp() - sent_at) > DeviceMessaging.MAX_CLOCK_SKEW.total_seconds():
+112              raise DeviceMessageError("stale_message")
+113  
+114  
+115  class DeviceConfigDistributor:
+116      def __init__(self, telemetry: TelemetryService, publisher: ConfigPublisher) -> None:
+117          self._telemetry = telemetry
+118          self._publisher = publisher
+119  
+120      def message_for(self, device: Device, now: datetime) -> OutgoingMessage:
+121          return config_message(device, self._telemetry.device_config(device), now)
+122  
+123      def deliver(self, message: OutgoingMessage) -> None:
+124          try:
+125              self._publisher.publish(message)
+126          except (OSError, RuntimeError, ValueError):
+127              logger.warning("Configuration for %s was not delivered", message.topic, exc_info=True)
