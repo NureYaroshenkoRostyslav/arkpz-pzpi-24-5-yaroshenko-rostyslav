@@ -1,0 +1,1273 @@
+МІНІСТЕРСТВО ОСВІТИ І НАУКИ УКРАЇНИ
+ХАРКІВСЬКИЙ НАЦІОНАЛЬНИЙ УНІВЕРСИТЕТ РАДІОЕЛЕКТРОНІКИ
+
+Кафедра «Програмна інженерія»
+
+Звіт до лабораторної роботи №5 з дисципліни
+«Аналіз та рефакторинг коду програмного забезпечення»
+на тему «РОЗГОРТАННЯ ПРОГРАМНОЇ СИСТЕМИ ТА ДЕМОНСТРАЦІЯ ЇЇ РОБОТИ»
+
+Виконав: здобувач ПЗПІ-24-5 Ярошенко Р. С.
+Перевірив: асистент кафедри ПІ Дашенков Д. С.
+
+Харків 2026
+
+ЗМІСТ
+
+1 ІСТОРІЯ ЗМІН
+2 ЗАВДАННЯ
+3 ОПИС ВИКОНАНОЇ РОБОТИ
+  3.1 Архітектура розгортання
+  3.2 Розгортання системи
+  3.3 Налаштування та перевірка розгорнутої системи
+  3.4 Обслуговування розгорнутої системи
+  3.5 Демонстрація функціональності
+  3.6 Тестування
+4 ВИСНОВКИ
+ДОДАТОК А
+ДОДАТОК Б
+
+1 ІСТОРІЯ ЗМІН
+
+У таблиці 1 наведено історію змін звіту та програмного коду лабораторної роботи.
+
+Таблиця 1 – Історія змін
+№ | Дата | Версія звіту | Опис змін та виправлень
+1 | 18.12.2026 | 0.1 | Створено структуру звіту; підготовлено конфігурацію розгортання: Docker Compose, зворотний проксі Caddy з HTTPS, брокер Mosquitto з TLS і правами доступу
+2 | 18.12.2026 | 0.2 | Додано контроль стану фонових служб, очищення конфігурації видалених модулів, сценарії розгортання та перевірки; систему розгорнуто й перевірено
+3 | 18.12.2026 | 0.3 | Виправлено помилки, знайдені під час огляду коду; додано діаграми, результати перевірки та опис відеозапису
+
+2 ЗАВДАННЯ
+
+Метою лабораторної роботи є розгортання програмної системи LikoLens, перевірка й налаштування розгорнутої системи та демонстрація її функціональності.
+Відповідно до завдання потрібно:
+– розгорнути реалізовану програмну систему;
+– перевірити та налаштувати роботу розгорнутої програмної системи;
+– продемонструвати функціональність, описану в розділі 2.2 документа Vision & Scope;
+– записати відео з демонстрацією функціональності, завантажити його на YouTube з українською мовою відео та субтитрів і додати до опису хронологію демонстрації (хвилина:секунда);
+– створити звіт, експортувати його у формат PDF для dl.nure.ua і в текстовий файл з кодуванням UTF-8 для гілки main GitHub-репозиторію.
+Відеозапис має містити демонстрацію реалізованої бізнес-логіки, функцій адміністрування серверної частини та бізнес-логіки, функцій налаштування IoT-клієнта та взаємодії IoT-клієнта із сервером.
+
+3 ОПИС ВИКОНАНОЇ РОБОТИ
+
+3.1 Архітектура розгортання
+
+Серверну частину LikoLens (лабораторні роботи №2 і №3) і MQTT-шлюз для IoT-модуля (лабораторна робота №4) розгорнуто в контейнерах Docker під керуванням Docker Compose. Така схема однаково запускається на комп'ютері розробника, у CI та на віртуальному сервері: потрібні лише Docker Engine з плагіном Compose і відкриті порти 80, 443 та 8883. Усі служби описано у файлі docker-compose.yml; їхнє призначення наведено в таблиці 2.
+
+Таблиця 2 – Служби розгорнутої системи
+Служба | Образ | Порти | Призначення
+proxy | caddy:2 | 80, 443 (зовнішні) | Зворотний проксі: автоматичний TLS-сертифікат, перенаправлення HTTP → HTTPS, заголовки безпеки, стиснення, обмеження розміру запиту 10 МБ
+api | likolens-api:0.5.0 | 8000 (внутрішній) | REST API на FastAPI; приймає запити лише від proxy, з урахуванням заголовків X-Forwarded-*
+worker | likolens-api:0.5.0 | – | Фонові завдання: нагадування, контроль термінів придатності, стан модулів, оцінка ризику, резервне копіювання
+gateway | likolens-api:0.5.0 | – | MQTT-шлюз: перевірка підпису повідомлень модулів, збереження телеметрії, надсилання підписаної конфігурації
+mosquitto | eclipse-mosquitto:2 | 8883 (зовнішній), 1883 (внутрішній) | MQTT-брокер: TLS для модулів, пароль для шлюзу, права доступу ACL, міст до публічного брокера за потреби
+db | postgres:17 | 5432 (внутрішній) | База даних PostgreSQL з розширенням pg_trgm; дані в томі db-data
+migrate | likolens-api:0.5.0 | – | Одноразово застосовує міграції Alembic перед запуском api, worker і gateway
+broker-setup | likolens-api:0.5.0 | – | Одноразово створює центр сертифікації та сертифікат сервера MQTT, формує конфігурацію мосту
+broker-auth | eclipse-mosquitto:2 | – | Одноразово створює хеш пароля шлюзу та файл прав доступу з правами 0600
+
+UML-діаграму розгортання наведено на рисунку 1. Назовні відкрито лише проксі (80, 443) і TLS-порт брокера (8883); база даних, API та внутрішній порт брокера доступні тільки у внутрішній мережі Compose. Модуль ESP32 підключається до брокера напряму; симулятор Wokwi не бачить локальну мережу, тому для демонстрації можна ввімкнути міст до публічного брокера broker.emqx.io.
+
+[Рисунок 1 – UML-діаграма розгортання програмної системи LikoLens]
+
+Порядок запуску задано залежностями з умовами: api, worker і gateway стартують лише після того, як база даних пройшла перевірку pg_isready, міграції завершилися успішно, а брокер став доступним. Для фонових служб додано перевірку стану на основі heartbeat-файлу: worker оновлює його після кожного успішного циклу завдань, gateway – кожні 15 с, поки підключений до брокера. Команда python -m app.healthcheck вважає службу непрацездатною, якщо файл не оновлювався довше допустимого часу (2 хв або три цикли worker). Завдяки цьому docker compose up --wait завершується лише тоді, коли всі служби справді працюють.
+
+3.2 Розгортання системи
+
+Розгортання виконується однією командою: deploy/deploy.ps1 у Windows або deploy/deploy.sh у Linux. Параметр -Seed (--seed) завантажує демонстраційні дані, параметр -Check (--check) після запуску виконує наскрізну перевірку. Послідовність дій сценарію показано на рисунку 2.
+
+[Рисунок 2 – UML-діаграма діяльності процесу розгортання]
+
+Сценарій виконує такі кроки:
+1) перевіряє, що Docker запущений, і збирає образ likolens-api з тегом, який дорівнює версії застосунку (0.5.0); тест перевіряє, що тег у docker-compose.yml і в обох сценаріях збігається з версією в коді;
+2) створює файл .env із шаблону .env.example: кожне значення CHANGE_ME замінюється криптографічно стійким секретом (ключ JWT, ключ шифрування полів, паролі бази даних, адміністратора та шлюзу). Наявні значення не змінюються, відсутні ключі дописуються в кінець файлу, файл отримує права 0600. Тому повторне розгортання не скидає паролі й не робить чинні токени недійсними;
+3) запускає docker compose up --detach --wait, який будує всю систему в потрібному порядку й чекає, поки служби стануть healthy, а після цього перезапускає брокер, щоб він застосував оновлені сертифікати, пароль шлюзу та налаштування мосту;
+4) за параметра -Seed завантажує демонстраційні дані: довідник препаратів, користувачів, місце зберігання й модуль LL-ESP32-0001. Токен модуля не виводиться в консоль, а записується у файл deploy/out/demo-device.env з правами 0600;
+5) копіює в deploy/out кореневий сертифікат HTTPS (внутрішній центр сертифікації Caddy для localhost) і сертифікат центру MQTT, щоб клієнти могли перевіряти сервер;
+6) за параметра -Check запускає наскрізну перевірку (підрозділ 3.3).
+Якщо будь-який крок завершився помилкою, сценарій зупиняється з ненульовим кодом. Розгортання на сервері з доменним іменем відрізняється лише значенням PUBLIC_HOST у .env: Caddy сам отримує сертифікат Let's Encrypt, а сертифікат брокера видається на це ім'я. Стан служб після розгортання наведено в лістингу 1.
+
+Лістинг 1 – Стан служб після розгортання (docker compose ps)
+  1  SERVICE     STATUS                    PORTS
+  2  api         Up 8 minutes (healthy)    8000/tcp
+  3  db          Up 31 minutes (healthy)   5432/tcp
+  4  gateway     Up 8 minutes (healthy)    8000/tcp
+  5  mosquitto   Up 7 minutes (healthy)    0.0.0.0:8883->8883/tcp
+  6  proxy       Up 31 minutes             0.0.0.0:80->80/tcp,
+  7                                        0.0.0.0:443->443/tcp
+  8  worker      Up 8 minutes (healthy)    8000/tcp
+
+3.3 Налаштування та перевірка розгорнутої системи
+
+Зворотний проксі Caddy (лістинг 2) вимикає адміністративний API, приховує заголовок Server, додає заголовки Strict-Transport-Security, X-Content-Type-Options, X-Frame-Options і Referrer-Policy, обмежує розмір тіла запиту та перевіряє стан API за адресою /health. Uvicorn запущено з параметром --proxy-headers, тому журнал аудиту фіксує реальну IP-адресу клієнта.
+
+Лістинг 2 – Налаштування зворотного проксі (deploy/caddy/Caddyfile)
+  1  {
+  2      admin off
+  3  }
+  4  
+  5  {$PUBLIC_HOST} {
+  6      encode zstd gzip
+  7  
+  8      header {
+  9          Strict-Transport-Security "max-age=31536000"
+ 10          X-Content-Type-Options "nosniff"
+ 11          X-Frame-Options "DENY"
+ 12          Referrer-Policy "no-referrer"
+ 13          -Server
+ 14      }
+ 15  
+ 16      request_body {
+ 17          max_size 10MB
+ 18      }
+ 19  
+ 20      reverse_proxy api:8000 {
+ 21          health_uri /health
+ 22          health_interval 30s
+ 23      }
+ 24  
+ 25      log {
+ 26          output stdout
+ 27          format console
+ 28      }
+ 29  }
+
+Брокер Mosquitto (лістинг 3) має два слухачі: 8883 з TLS 1.2+ для модулів і 1883 для внутрішньої мережі. Шлюз підключається з логіном і паролем і має доступ до всіх тем likolens/v1/devices/#. Модуль може лише публікувати власну телеметрію й стан і читати власну конфігурацію: у шаблоні прав доступу %c підставляється ідентифікатор клієнта, який дорівнює серійному номеру модуля. Підробити дані іншого модуля не дає також підпис HMAC-SHA256 кожного повідомлення (лабораторна робота №4).
+
+Лістинг 3 – Налаштування брокера та права доступу (deploy/mosquitto/mosquitto.conf, acl)
+  1  persistence true
+  2  persistence_location /mosquitto/data/
+  3  log_dest stdout
+  4  log_type error
+  5  log_type warning
+  6  log_type notice
+  7  log_type information
+  8  
+  9  allow_anonymous true
+ 10  password_file /mosquitto/auth/passwd
+ 11  acl_file /mosquitto/auth/acl
+ 12  
+ 13  listener 1883
+ 14  protocol mqtt
+ 15  
+ 16  listener 8883
+ 17  protocol mqtt
+ 18  certfile /mosquitto/certs/server.crt
+ 19  keyfile /mosquitto/certs/server.key
+ 20  cafile /mosquitto/certs/ca.crt
+ 21  tls_version tlsv1.2
+ 22  
+ 23  include_dir /mosquitto/config/conf.d
+ 24  
+ 25  user likolens-gateway
+ 26  topic readwrite likolens/v1/devices/#
+ 27  
+ 28  pattern write likolens/v1/devices/%c/telemetry
+ 29  pattern write likolens/v1/devices/%c/status
+ 30  pattern read likolens/v1/devices/%c/config
+
+Сертифікати брокера створює функція prepare_broker (лістинг 4). Центр сертифікації (EC P-256) діє 10 років, сертифікат сервера – 825 днів і містить імена mosquitto, localhost, 127.0.0.1 та публічне ім'я сервера. Під час кожного розгортання сертифікат сервера перевіряється: його перевипускають, якщо змінилося ім'я сервера, сертифікат підписаний іншим центром або до завершення строку дії лишилося менше 30 днів. Параметри мосту перевіряються регулярними виразами, тому значення з .env не можуть додати до конфігурації брокера сторонні директиви.
+
+Лістинг 4 – Підготовка сертифікатів і мосту брокера (app/deployment/broker.py)
+  1  def _server_is_valid(directory: Path, authority: Authority, names: ServerNames, now: datetime) -> bool:
+  2      cert_path = directory / BrokerSetup.SERVER_CERT
+  3      if not cert_path.is_file() or not (directory / BrokerSetup.SERVER_KEY).is_file():
+  4          return False
+  5      certificate = x509.load_pem_x509_certificate(cert_path.read_bytes())
+  6      if certificate.issuer != authority.certificate.subject or not _is_current(certificate, now):
+  7          return False
+  8      try:
+  9          certificate.verify_directly_issued_by(authority.certificate)
+ 10      except (InvalidSignature, ValueError, TypeError):
+ 11          return False
+ 12      try:
+ 13          present = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+ 14      except x509.ExtensionNotFound:
+ 15          return False
+ 16      return set(names.hosts) <= set(present.get_values_for_type(x509.DNSName)) and set(names.addresses) <= set(
+ 17          present.get_values_for_type(x509.IPAddress)
+ 18      )
+ 19  
+ 20  def prepare_broker(
+ 21      certificate_dir: Path, config_dir: Path, settings: BrokerSettings, now: datetime
+
+Після видалення модуля або облікового запису сервер публікує порожнє збережене (retained) повідомлення в тему конфігурації модуля (лістинг 5). Так брокер забуває останню конфігурацію, і клієнт, який згодом підключиться з тим самим серійним номером, не отримає меж зберігання видаленого користувача. Публікація виконується у фоновому завданні після відповіді, тому недоступність брокера не заважає видаленню.
+
+Лістинг 5 – Очищення конфігурації видаленого модуля (app/services/device_gateway.py, app/api/v1/devices.py)
+  1  def config_retraction(serial_number: str) -> OutgoingMessage:
+  2      return OutgoingMessage(topic_for(serial_number, DeviceMessaging.CONFIG), "")
+  3  
+  4  def retract(self, serial_numbers: list[str]) -> None:
+  5      for serial_number in serial_numbers:
+  6          self.deliver(config_retraction(serial_number))
+  7  
+  8  def delete_device(
+  9      device_id: uuid.UUID,
+ 10      user: CurrentUser,
+ 11      service: DeviceServiceDep,
+ 12      distributor: ConfigDistributorDep,
+ 13      background: BackgroundTasks,
+
+Наскрізну перевірку розгорнутої системи виконує сценарій scripts/smoke_test.py. Він звертається до системи так само, як зовнішній клієнт, і перевіряє: стан API та бази даних через HTTPS; перенаправлення HTTP на HTTPS; наявність заголовків безпеки й відсутність заголовка Server; доступність документації OpenAPI; функції адміністрування (статистика, фонові завдання); реєстрацію й вхід тимчасового користувача; створення місця зберігання та модуля; надсилання підписаної телеметрії через MQTT з TLS і отримання конфігурації у відповідь; збереження показників на сервері; заборону читати чужі теми. Після перевірки тимчасовий обліковий запис видаляється. Результат перевірки наведено в лістингу 6.
+
+Лістинг 6 – Результат розгортання з перевіркою (deploy.ps1 -Check)
+  1  ==> Checking Docker
+  2  ==> Building application image
+  3  ==> Preparing .env
+  4  ==> Starting services
+  5  ==> Reloading broker certificates, passwords and bridge
+  6  ==> Waiting for services
+  7  ==> Exporting broker CA
+  8  ==> Checking the deployment
+  9  OK    HTTPS and database health: version 0.5.0
+ 10  OK    HTTP redirects to HTTPS: https://localhost/health
+ 11  OK    Security headers: strict-transport-security, x-content-type-options, x-frame-options
+ 12  OK    Interactive API documentation: 61 paths
+ 13  OK    Administration API: 9 statistics groups, 8 background jobs
+ 14  OK    User registration and login: smoke-359f008ead38@likolens.app
+ 15  OK    Storage location and IoT device: SMOKE-359F008EAD38
+ 16  OK    Signed telemetry over MQTT TLS: config: interval 60 s
+ 17  OK    Telemetry stored by the server: 3 readings
+ 18  OK    Broker denies foreign topics: no foreign configurations delivered
+ 19        from likolens/v1/devices/+/config
+ 20  Deployment check passed
+ 21  LikoLens is running
+ 22    API documentation: https://localhost/docs
+ 23    MQTT over TLS:     localhost:8883
+
+Права доступу брокера перевірено окремо: клієнт, підписаний на шаблон likolens/v1/devices/+/config, не отримує жодного повідомлення, тоді як власна тема модуля доставляється. Після видалення тимчасового модуля в його темі конфігурації не лишилося збереженого повідомлення, а конфігурація демонстраційного модуля зберігається.
+Шлях через публічний брокер перевірено симулятором модуля (лістинг 7): показники надіслано на broker.emqx.io, міст передав їх у розгорнутий брокер, шлюз перевірив підпис і зберіг показники, а модуль отримав підписану конфігурацію з межами 2,0–8,0 °C, які сервер обчислив за вимогами препаратів у місці зберігання (BL-6).
+
+Лістинг 7 – Обмін симулятора модуля із сервером через публічний брокер
+  1  > python -m scripts.simulate_mqtt_device 5.2 5.3 --host broker.emqx.io
+  2  Sent 2 readings from LL-ESP32-0001 to broker.emqx.io:8883
+  3  Configuration from server: {"issued_at":1797604661,"measure_interval_s":60,
+  4    "temperature_min_c":2.0,"temperature_max_c":8.0,"humidity_max":null}
+
+Міст до публічного брокера за замовчуванням вимкнено (MQTT_BRIDGE_HOST порожній): усі, хто підключиться до broker.emqx.io, бачать теми мосту, тому його вмикають лише для демонстрації із симулятором Wokwi. Відоме обмеження поточної версії: модулі підключаються до брокера без власного клієнтського сертифіката, тому клієнт, який знає серійний номер, може перервати сесію модуля, хоча підробити його дані не може через підпис HMAC. Наступний крок – взаємна автентифікація TLS із сертифікатами пристроїв, які вже видає API адміністрування.
+
+3.4 Обслуговування розгорнутої системи
+
+Для адміністратора сервера в README наведено команди обслуговування (таблиця 3). Журнали всіх служб обмежено п'ятьма файлами по 10 МБ, служби автоматично перезапускаються після збою (restart: unless-stopped). Резервні копії бази даних створює фонове завдання database_backup у томі backups, їх можна переглянути, створити й відновити через API адміністрування.
+
+Таблиця 3 – Команди обслуговування
+Команда | Дія
+.\deploy\deploy.ps1 -Seed -Check | Перше розгортання з демонстраційними даними та перевіркою
+.\deploy\deploy.ps1 -Check | Оновлення після змін коду: перезбирання образу, міграції, перевірка
+docker compose ps | Стан служб і перевірок стану
+docker compose logs -f gateway | Журнал служби (тут – MQTT-шлюзу)
+docker compose restart worker | Перезапуск окремої служби
+docker compose down | Зупинка системи зі збереженням даних у томах
+python -m scripts.simulate_mqtt_device 5.2 5.3 | Надсилання показників від імені демонстраційного модуля
+
+У GitHub Actions додано завдання deploy: на чистій віртуальній машині Ubuntu воно виконує deploy.sh --seed --check, а в разі помилки виводить журнали служб. Отже, кожна зміна в репозиторії перевіряється повним розгортанням, а не лише модульними тестами.
+
+3.5 Демонстрація функціональності
+
+Функціональність, описану в розділі 2.2 Vision & Scope, продемонстровано на розгорнутій системі через інтерактивну документацію API за адресою https://localhost/docs та на IoT-модулі в симуляторі Wokwi. У таблиці 4 наведено, яким чином показано кожну функцію і в який момент відеозапису (Додаток А).
+
+Таблиця 4 – Демонстрація функціональності Vision & Scope
+Функція | Що показано в розгорнутій системі | Бізнес-логіка | Час у відео
+MF-1 | Розпізнавання препарату за фотографією та штрихкодом EAN-13, підтвердження результату (POST /recognitions, /confirm) | BL-1 | 03:50
+MF-2, MF-3 | Адаптована інструкція з рівнями деталізації; попередження за профілем здоров'я (GET /drugs/{id}/instruction/adapted) | BL-2, BL-3 | 04:40
+MF-5 | Домашня аптечка: препарати, кількість, термін придатності, місце зберігання (GET, POST /cabinet) | BL-5 | 05:20
+MF-6 | Розклад прийому, події прийому, позначка «прийнято», показник дотримання режиму (/schedules, /intakes, /intakes/adherence) | BL-4 | 05:40
+MF-7 | Профілі членів родини та опікун (/users/me/profiles, /caregiver) | BL-4 | 06:10
+MF-8, MF-9 | Місце зберігання: допустимі умови, обчислені за препаратами, стан, телеметрія (/locations/{id}/state, /telemetry) | BL-6, BL-7 | 06:25
+MF-10 | Оцінка ризику для препаратів за MKT (GET /locations/{id}/risk) | BL-8 | 06:55
+MF-11 | Сповіщення про інцидент на сервері та сигналізація на дисплеї модуля (/users/me/notifications, /alerts) | BL-7, BL-9 | 10:10
+MF-12 | Мова інтерфейсу, система одиниць і часовий пояс користувача (PATCH /users/me) | – | 07:10
+MF-13 | Користувачі, журнал аудиту, статистика, налаштування, довідник, резервні копії, сертифікати, фонові завдання (/admin/*) | BL-10 | 07:30
+
+Функція MF-4 (озвучування, великий шрифт, контрастна тема) належить мобільному клієнту, який не входить до лабораторних робіт курсу; сервер надає для неї адаптовані тексти інструкцій трьох рівнів деталізації.
+Адміністрування серверної частини показано на двох рівнях. Адміністратор сервера розгортає й оновлює систему, перевіряє стан служб, переглядає журнали, перезапускає служби. Адміністратор бізнес-логіки працює через API: переглядає статистику системи (9 груп показників), керує користувачами та їхніми ролями, переглядає журнал аудиту, змінює налаштування системи (наприклад, тарифні обмеження BL-10), імпортує й експортує довідник препаратів, створює та відновлює резервні копії, видає й відкликає сертифікати пристроїв, переглядає та запускає фонові завдання (8 завдань).
+Налаштування IoT-клієнта показано в консолі модуля в Wokwi: команди help, show, get і set змінюють адресу та порт брокера, режим TLS, серійний номер, токен пристрою, інтервали вимірювання й надсилання, звукову сигналізацію; команда wifi задає параметри мережі, status показує стан модуля, measure і upload запускають вимірювання та надсилання позачергово. Налаштування зберігаються в енергонезалежній пам'яті й переживають перезавантаження.
+Взаємодію IoT-клієнта та сервера показано наскрізно: модуль надсилає підписані показники через MQTT з TLS, шлюз зберігає їх, сервер відповідає підписаною конфігурацією з межами для місця зберігання; після зміни складу аптечки сервер обчислює нові межі й надсилає їх модулю; порушення температури відображається як інцидент на сервері, сповіщення користувачу та сигналізація на модулі; після видалення модуля його збережена конфігурація зникає з брокера.
+
+3.6 Тестування
+
+Перед фіксацією змін виконано повну перевірку якості: статичний аналіз ruff і перевірка типів mypy (124 файли) не виявили помилок, alembic check підтвердив відповідність моделей і міграцій. Автоматичні тести серверної частини (255 тестів) завершилися успішно; один тест прав доступу до файлів пропускається в Windows, оскільки ця файлова система не підтримує права POSIX, і виконується в CI на Linux. Модульні тести прошивки IoT-модуля (97 тестів) також завершилися успішно.
+Нові тести покривають: створення .env із секретами та збереження наявних значень; видачу, повторне використання й перевипуск сертифікатів брокера; відхилення небезпечних значень параметрів мосту; відповідність версії образу, користувача шлюзу та шаблонів прав доступу у файлах розгортання; heartbeat фонових служб; очищення конфігурації після видалення модуля та облікового запису, зокрема коли брокер недоступний. Розгортання повністю перевірено на комп'ютері розробника (лістинг 6) і перевіряється в GitHub Actions.
+Перед фіксацією виконано огляд коду. За його результатами виправлено: перезапуск брокера після оновлення сертифікатів і пароля шлюзу; вимкнення мосту до публічного брокера за замовчуванням; права на виконання сценарію deploy.sh у репозиторії; запуск перевірки на сервері з доменним іменем без локального кореневого сертифіката; розпізнавання відповіді сервера за ознакою retain замість порівняння часу двох годинників; вилучення deploy/out з контексту збирання образу.
+
+4 ВИСНОВКИ
+
+У результаті виконання лабораторної роботи програмну систему LikoLens розгорнуто в контейнерах Docker: зворотний проксі Caddy з HTTPS, REST API, служба фонових завдань, MQTT-шлюз, брокер Mosquitto з TLS і правами доступу та база даних PostgreSQL. Розгортання виконується однією командою, генерує секрети й сертифікати, чекає готовності всіх служб і завершується наскрізною перевіркою.
+Систему перевірено та налаштовано: HTTPS і заголовки безпеки, ізоляція внутрішніх служб, обмеження прав модулів на брокері, контроль стану фонових служб, очищення конфігурації видалених модулів. Продемонстровано бізнес-логіку, функції адміністрування серверної частини й бізнес-логіки, налаштування IoT-клієнта та його взаємодію із сервером. Усі 255 тестів сервера та 97 тестів прошивки завершуються успішно.
+
+ДОДАТОК А
+
+Відеозапис
+Відеозапис презентації результатів лабораторної роботи: [посилання на відео буде додано після завантаження на YouTube]
+Хронологічний опис відеозапису:
+00:00 – Вступ: тема та мета лабораторної роботи
+00:30 – Архітектура розгортання: діаграма та файл docker-compose.yml
+01:30 – Розгортання однією командою deploy.ps1 -Seed -Check, стан служб
+02:50 – Перевірка розгорнутої системи: HTTPS, перенаправлення, заголовки безпеки
+03:20 – Вхід користувача в інтерактивній документації API
+03:50 – Бізнес-логіка: розпізнавання препарату за штрихкодом
+04:40 – Адаптована інструкція та персональні попередження
+05:20 – Домашня аптечка, розклад прийому та дотримання режиму
+06:10 – Профілі родини та опікун
+06:25 – Місце зберігання: допустимі умови, телеметрія, оцінка ризику
+07:10 – Мова, одиниці та часовий пояс користувача
+07:30 – Адміністрування бізнес-логіки: статистика, користувачі, журнал аудиту, налаштування
+08:20 – Адміністрування: довідник, резервні копії, сертифікати, фонові завдання
+08:50 – Налаштування IoT-клієнта через консоль модуля в Wokwi
+09:40 – Взаємодія IoT-клієнта із сервером: телеметрія та конфігурація
+10:10 – Порушення умов зберігання: інцидент, сповіщення, сигналізація
+10:50 – Адміністрування сервера: журнали, перезапуск, оновлення
+11:30 – Висновки
+
+ДОДАТОК Б
+
+Програмний код
+Повний програмний код серверної частини, IoT-клієнта та файли розгортання розміщено в GitHub-репозиторії: https://github.com/NureYaroshenkoRostyslav/arkpz-pzpi-24-5-yaroshenko-rostyslav/tree/main/Task5. Нижче наведено основні файли розгортання.
+
+Лістинг 8 – Опис служб (docker-compose.yml)
+  1  name: likolens
+  2  
+  3  x-logging: &logging
+  4    driver: json-file
+  5    options:
+  6      max-size: "10m"
+  7      max-file: "5"
+  8  
+  9  x-background-health: &background-health
+ 10    interval: 30s
+ 11    timeout: 10s
+ 12    retries: 3
+ 13    start_period: 60s
+ 14    start_interval: 2s
+ 15  
+ 16  x-app: &app
+ 17    build: .
+ 18    image: likolens-api:0.5.0
+ 19    env_file: .env
+ 20    environment:
+ 21      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:?set POSTGRES_DB in .env}
+ 22      MQTT_HOST: mosquitto
+ 23      MQTT_PORT: 1883
+ 24      MQTT_TLS: "false"
+ 25      MQTT_USERNAME: &gateway-user likolens-gateway
+ 26      MQTT_PASSWORD: ${MQTT_GATEWAY_PASSWORD:?set MQTT_GATEWAY_PASSWORD in .env}
+ 27    logging: *logging
+ 28    depends_on:
+ 29      db:
+ 30        condition: service_healthy
+ 31  
+ 32  x-service: &service
+ 33    <<: *app
+ 34    depends_on:
+ 35      db:
+ 36        condition: service_healthy
+ 37      migrate:
+ 38        condition: service_completed_successfully
+ 39      mosquitto:
+ 40        condition: service_healthy
+ 41    restart: unless-stopped
+ 42  
+ 43  services:
+ 44    db:
+ 45      image: postgres:17
+ 46      environment:
+ 47        POSTGRES_USER: ${POSTGRES_USER}
+ 48        POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+ 49        POSTGRES_DB: ${POSTGRES_DB}
+ 50      volumes:
+ 51        - db-data:/var/lib/postgresql/data
+ 52      healthcheck:
+ 53        test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+ 54        interval: 5s
+ 55        timeout: 3s
+ 56        retries: 10
+ 57      logging: *logging
+ 58      restart: unless-stopped
+ 59  
+ 60    migrate:
+ 61      <<: *app
+ 62      command: ["alembic", "upgrade", "head"]
+ 63      restart: "no"
+ 64  
+ 65    api:
+ 66      <<: *service
+ 67      volumes:
+ 68        - uploads:/app/uploads
+ 69        - backups:/app/backups
+ 70  
+ 71    worker:
+ 72      <<: *service
+ 73      command: ["python", "-m", "app.worker"]
+ 74      healthcheck:
+ 75        <<: *background-health
+ 76        test: ["CMD", "python", "-m", "app.healthcheck", "worker"]
+ 77      volumes:
+ 78        - uploads:/app/uploads
+ 79        - backups:/app/backups
+ 80  
+ 81    gateway:
+ 82      <<: *service
+ 83      command: ["python", "-m", "app.mqtt_gateway"]
+ 84      healthcheck:
+ 85        <<: *background-health
+ 86        test: ["CMD", "python", "-m", "app.healthcheck", "gateway"]
+ 87  
+ 88    broker-setup:
+ 89      <<: *app
+ 90      command: ["python", "-m", "scripts.prepare_broker", "/app/broker/certs", "/app/broker/conf.d"]
+ 91      depends_on: {}
+ 92      volumes:
+ 93        - mqtt-certs:/app/broker/certs
+ 94        - mqtt-conf:/app/broker/conf.d
+ 95      healthcheck:
+ 96        disable: true
+ 97      restart: "no"
+ 98  
+ 99    broker-auth:
+100      image: eclipse-mosquitto:2
+101      command: ["sh", "/deploy/prepare-auth.sh"]
+102      environment:
+103        MQTT_GATEWAY_USERNAME: *gateway-user
+104        MQTT_GATEWAY_PASSWORD: ${MQTT_GATEWAY_PASSWORD}
+105      volumes:
+106        - ./deploy/mosquitto/prepare-auth.sh:/deploy/prepare-auth.sh:ro
+107        - ./deploy/mosquitto/acl:/deploy/acl:ro
+108        - mqtt-auth:/mosquitto/auth
+109        - mqtt-certs:/mosquitto/certs
+110      depends_on:
+111        broker-setup:
+112          condition: service_completed_successfully
+113      logging: *logging
+114      restart: "no"
+115  
+116    mosquitto:
+117      image: eclipse-mosquitto:2
+118      ports:
+119        - "${MQTTS_PORT:-8883}:8883"
+120      volumes:
+121        - ./deploy/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+122        - mqtt-conf:/mosquitto/config/conf.d:ro
+123        - mqtt-auth:/mosquitto/auth:ro
+124        - mqtt-certs:/mosquitto/certs:ro
+125        - mqtt-data:/mosquitto/data
+126      depends_on:
+127        broker-auth:
+128          condition: service_completed_successfully
+129      healthcheck:
+130        test: ["CMD-SHELL", "nc -z 127.0.0.1 1883"]
+131        interval: 30s
+132        timeout: 5s
+133        retries: 3
+134        start_period: 20s
+135        start_interval: 2s
+136      logging: *logging
+137      restart: unless-stopped
+138  
+139    proxy:
+140      image: caddy:2
+141      environment:
+142        PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
+143      ports:
+144        - "${HTTP_PORT:-80}:80"
+145        - "${HTTPS_PORT:-443}:443"
+146      volumes:
+147        - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+148        - caddy-data:/data
+149        - caddy-config:/config
+150      depends_on:
+151        api:
+152          condition: service_healthy
+153      logging: *logging
+154      restart: unless-stopped
+155  
+156  volumes:
+157    db-data:
+158    uploads:
+159    backups:
+160    mqtt-certs:
+161    mqtt-conf:
+162    mqtt-auth:
+163    mqtt-data:
+164    caddy-data:
+165    caddy-config:
+
+Лістинг 9 – Сценарій розгортання для Windows (deploy/deploy.ps1)
+  1  param(
+  2      [switch]$Seed,
+  3      [switch]$Check
+  4  )
+  5  
+  6  $ErrorActionPreference = "Continue"
+  7  $ProjectDir = Split-Path -Parent $PSScriptRoot
+  8  $OutDir = Join-Path $ProjectDir "deploy\out"
+  9  $Image = "likolens-api:0.5.0"
+ 10  $SeedFile = "/tmp/demo-device.env"
+ 11  
+ 12  function Invoke-Step([string]$Title, [scriptblock]$Action) {
+ 13      Write-Host "==> $Title" -ForegroundColor Cyan
+ 14      & $Action
+ 15      if ($LASTEXITCODE -ne 0) {
+ 16          throw "Step failed: $Title"
+ 17      }
+ 18  }
+ 19  
+ 20  function Invoke-Optional([scriptblock]$Action) {
+ 21      & $Action 2>&1 | Out-Null
+ 22      $global:LASTEXITCODE = 0
+ 23  }
+ 24  
+ 25  function Get-EnvValue([string]$Key, [string]$Default) {
+ 26      $line = Get-Content (Join-Path $ProjectDir ".env") | Where-Object { $_ -match "^$Key=" } | Select-Object -First 1
+ 27      if ($line) { return $line.Substring($Key.Length + 1) }
+ 28      return $Default
+ 29  }
+ 30  
+ 31  Push-Location $ProjectDir
+ 32  try {
+ 33      Invoke-Step "Checking Docker" { docker compose version }
+ 34      Invoke-Step "Building application image" { docker build --tag $Image . }
+ 35      Invoke-Step "Preparing .env" {
+ 36          docker run --rm --volume "${ProjectDir}:/work" $Image python -m scripts.init_env /work/.env.example /work/.env
+ 37      }
+ 38      Invoke-Step "Starting services" { docker compose up --detach --wait }
+ 39      Invoke-Step "Reloading broker certificates, passwords and bridge" { docker compose restart mosquitto }
+ 40      Invoke-Step "Waiting for services" { docker compose up --detach --wait }
+ 41  
+ 42      New-Item -ItemType Directory -Force $OutDir | Out-Null
+ 43      if ($Seed) {
+ 44          Invoke-Step "Loading demo data" { docker compose exec -T api python -m scripts.seed --device-env $SeedFile }
+ 45          Invoke-Optional { docker compose cp "api:$SeedFile" (Join-Path $OutDir "demo-device.env") }
+ 46          Invoke-Optional { docker compose exec -T api rm -f $SeedFile }
+ 47      }
+ 48  
+ 49      Invoke-Step "Exporting broker CA" { docker compose cp mosquitto:/mosquitto/certs/ca.crt (Join-Path $OutDir "mqtt-ca.crt") }
+ 50      Invoke-Optional { docker compose cp proxy:/data/caddy/pki/authorities/local/root.crt (Join-Path $OutDir "https-root.crt") }
+ 51  
+ 52      if ($Check) {
+ 53          $Python = Join-Path $ProjectDir ".venv\Scripts\python.exe"
+ 54          if (-not (Test-Path $Python)) { $Python = "python" }
+ 55          Invoke-Step "Checking the deployment" { & $Python -m scripts.smoke_test }
+ 56      }
+ 57  
+ 58      $HostName = Get-EnvValue "PUBLIC_HOST" "localhost"
+ 59      $HttpsPort = Get-EnvValue "HTTPS_PORT" "443"
+ 60      $MqttsPort = Get-EnvValue "MQTTS_PORT" "8883"
+ 61      $Suffix = if ($HttpsPort -eq "443") { "" } else { ":$HttpsPort" }
+ 62      Write-Host ""
+ 63      Write-Host "LikoLens is running" -ForegroundColor Green
+ 64      Write-Host "  API documentation: https://$HostName$Suffix/docs"
+ 65      Write-Host "  MQTT over TLS:     ${HostName}:$MqttsPort"
+ 66      Write-Host "  Certificates:      $OutDir"
+ 67  }
+ 68  finally {
+ 69      Pop-Location
+ 70  }
+
+Лістинг 10 – Сценарій розгортання для Linux (deploy/deploy.sh)
+  1  #!/bin/sh
+  2  set -eu
+  3  
+  4  project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+  5  out_dir="$project_dir/deploy/out"
+  6  image="likolens-api:0.5.0"
+  7  seed_file="/tmp/demo-device.env"
+  8  seed=false
+  9  check=false
+ 10  
+ 11  for argument in "$@"; do
+ 12      case "$argument" in
+ 13          --seed) seed=true ;;
+ 14          --check) check=true ;;
+ 15          *) echo "Usage: $0 [--seed] [--check]" >&2; exit 2 ;;
+ 16      esac
+ 17  done
+ 18  
+ 19  step() {
+ 20      printf '==> %s\n' "$1"
+ 21  }
+ 22  
+ 23  env_value() {
+ 24      value=$(grep -E "^$1=" "$project_dir/.env" | head -n 1 | cut -d= -f2-)
+ 25      printf '%s' "${value:-$2}"
+ 26  }
+ 27  
+ 28  cd "$project_dir"
+ 29  
+ 30  step "Checking Docker"
+ 31  docker compose version
+ 32  
+ 33  step "Building application image"
+ 34  docker build --tag "$image" .
+ 35  
+ 36  step "Preparing .env"
+ 37  docker run --rm --user "$(id -u):$(id -g)" --volume "$project_dir:/work" "$image" \
+ 38      python -m scripts.init_env /work/.env.example /work/.env
+ 39  
+ 40  step "Starting services"
+ 41  docker compose up --detach --wait
+ 42  
+ 43  step "Reloading broker certificates, passwords and bridge"
+ 44  docker compose restart mosquitto
+ 45  docker compose up --detach --wait
+ 46  
+ 47  mkdir -p "$out_dir"
+ 48  if [ "$seed" = true ]; then
+ 49      step "Loading demo data"
+ 50      docker compose exec -T api python -m scripts.seed --device-env "$seed_file"
+ 51      docker compose cp "api:$seed_file" "$out_dir/demo-device.env" 2>/dev/null || true
+ 52      docker compose exec -T api rm -f "$seed_file"
+ 53  fi
+ 54  
+ 55  step "Exporting broker CA"
+ 56  docker compose cp mosquitto:/mosquitto/certs/ca.crt "$out_dir/mqtt-ca.crt"
+ 57  docker compose cp proxy:/data/caddy/pki/authorities/local/root.crt "$out_dir/https-root.crt" 2>/dev/null || true
+ 58  
+ 59  if [ "$check" = true ]; then
+ 60      step "Checking the deployment"
+ 61      python="$project_dir/.venv/bin/python"
+ 62      [ -x "$python" ] || python=python3
+ 63      "$python" -m scripts.smoke_test
+ 64  fi
+ 65  
+ 66  host=$(env_value PUBLIC_HOST localhost)
+ 67  https_port=$(env_value HTTPS_PORT 443)
+ 68  mqtts_port=$(env_value MQTTS_PORT 8883)
+ 69  suffix=""
+ 70  [ "$https_port" = "443" ] || suffix=":$https_port"
+ 71  
+ 72  printf '\nLikoLens is running\n'
+ 73  printf '  API documentation: https://%s%s/docs\n' "$host" "$suffix"
+ 74  printf '  MQTT over TLS:     %s:%s\n' "$host" "$mqtts_port"
+ 75  printf '  Certificates:      %s\n' "$out_dir"
+
+Лістинг 11 – Підготовка облікових даних брокера (deploy/mosquitto/prepare-auth.sh)
+  1  #!/bin/sh
+  2  set -eu
+  3  
+  4  : "${MQTT_GATEWAY_USERNAME:?MQTT_GATEWAY_USERNAME is not set}"
+  5  : "${MQTT_GATEWAY_PASSWORD:?MQTT_GATEWAY_PASSWORD is not set}"
+  6  
+  7  umask 077
+  8  auth_dir=/mosquitto/auth
+  9  cert_dir=/mosquitto/certs
+ 10  
+ 11  rm -f "$auth_dir/passwd"
+ 12  touch "$auth_dir/passwd"
+ 13  mosquitto_passwd -b "$auth_dir/passwd" "$MQTT_GATEWAY_USERNAME" "$MQTT_GATEWAY_PASSWORD"
+ 14  cp /deploy/acl "$auth_dir/acl"
+ 15  chown -R mosquitto:mosquitto "$auth_dir"
+ 16  chmod 0700 "$auth_dir"
+ 17  chmod 0600 "$auth_dir/passwd" "$auth_dir/acl"
+ 18  
+ 19  chown mosquitto:mosquitto "$cert_dir/server.key" "$cert_dir/server.crt" "$cert_dir/ca.crt"
+ 20  chmod 0600 "$cert_dir/server.key"
+ 21  chmod 0644 "$cert_dir/server.crt" "$cert_dir/ca.crt"
+
+Лістинг 12 – Створення файлу оточення (app/deployment/environment.py)
+  1  import base64
+  2  import os
+  3  import secrets
+  4  from collections.abc import Callable
+  5  from dataclasses import dataclass
+  6  from pathlib import Path
+  7  
+  8  from app.core.constants import EnvironmentSetup
+  9  
+ 10  SecretFactory = Callable[[str], str]
+ 11  
+ 12  
+ 13  def generate_secret(key: str) -> str:
+ 14      if key in EnvironmentSetup.HEX_SECRETS:
+ 15          return secrets.token_hex(EnvironmentSetup.SECRET_BYTES)
+ 16      if key in EnvironmentSetup.BASE64_SECRETS:
+ 17          return base64.b64encode(secrets.token_bytes(EnvironmentSetup.SECRET_BYTES)).decode("ascii")
+ 18      if key in EnvironmentSetup.CLIENT_IDS:
+ 19          return secrets.token_hex(EnvironmentSetup.CLIENT_SUFFIX_BYTES)
+ 20      return secrets.token_urlsafe(EnvironmentSetup.PASSWORD_BYTES)
+ 21  
+ 22  
+ 23  @dataclass(frozen=True, slots=True)
+ 24  class EnvironmentUpdate:
+ 25      content: str
+ 26      generated: tuple[str, ...]
+ 27      added: tuple[str, ...]
+ 28  
+ 29      @property
+ 30      def changed(self) -> bool:
+ 31          return bool(self.generated or self.added)
+ 32  
+ 33  
+ 34  def parse_key(line: str) -> str | None:
+ 35      stripped = line.strip()
+ 36      if not stripped or stripped.startswith(EnvironmentSetup.COMMENT):
+ 37          return None
+ 38      key, separator, _ = stripped.partition(EnvironmentSetup.ASSIGNMENT)
+ 39      return key.strip() if separator else None
+ 40  
+ 41  
+ 42  def _fill(line: str, factory: SecretFactory) -> tuple[str, str | None]:
+ 43      key = parse_key(line)
+ 44      if key is None:
+ 45          return line, None
+ 46      prefix, _, value = line.partition(EnvironmentSetup.ASSIGNMENT)
+ 47      if EnvironmentSetup.PLACEHOLDER not in value:
+ 48          return line, None
+ 49      filled = value.replace(EnvironmentSetup.PLACEHOLDER, factory(key))
+ 50      return f"{prefix}{EnvironmentSetup.ASSIGNMENT}{filled}", key
+ 51  
+ 52  
+ 53  def build_environment(
+ 54      template: str, current: str | None, factory: SecretFactory = generate_secret
+ 55  ) -> EnvironmentUpdate:
+ 56      if current is None:
+ 57          kept, appended = template.splitlines(), []
+ 58      else:
+ 59          kept = current.splitlines()
+ 60          existing = {key for line in kept if (key := parse_key(line))}
+ 61          appended = [
+ 62              line for line in template.splitlines() if (key := parse_key(line)) and key not in existing
+ 63          ]
+ 64  
+ 65      filled_kept = [_fill(line, factory) for line in kept]
+ 66      filled_appended = [_fill(line, factory) for line in appended]
+ 67      lines = [line for line, _ in filled_kept]
+ 68      if filled_appended:
+ 69          lines += ["", EnvironmentSetup.APPENDED_HEADER, *(line for line, _ in filled_appended)]
+ 70      generated = tuple(key for _, key in [*filled_kept, *filled_appended] if key)
+ 71      added = tuple(key for line in appended if (key := parse_key(line)))
+ 72      return EnvironmentUpdate("\n".join(lines) + "\n", generated, added)
+ 73  
+ 74  
+ 75  def write_private(path: Path, content: str) -> None:
+ 76      descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, EnvironmentSetup.FILE_MODE)
+ 77      with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
+ 78          stream.write(content)
+
+Лістинг 13 – Сертифікати та міст брокера (app/deployment/broker.py)
+  1  import ipaddress
+  2  import os
+  3  from dataclasses import dataclass
+  4  from datetime import datetime
+  5  from pathlib import Path
+  6  
+  7  from cryptography import x509
+  8  from cryptography.exceptions import InvalidSignature
+  9  from cryptography.hazmat.primitives import hashes, serialization
+ 10  from cryptography.hazmat.primitives.asymmetric import ec
+ 11  from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+ 12  from pydantic import Field
+ 13  from pydantic_settings import BaseSettings, SettingsConfigDict
+ 14  
+ 15  from app.core.constants import BrokerSetup, DeviceMessaging
+ 16  from app.domain.device_messages import topic_for
+ 17  
+ 18  Address = ipaddress.IPv4Address | ipaddress.IPv6Address
+ 19  
+ 20  
+ 21  class BrokerSettings(BaseSettings):
+ 22      model_config = SettingsConfigDict(extra="ignore")
+ 23  
+ 24      public_host: str = Field(BrokerSetup.DEFAULT_PUBLIC_HOST, pattern=BrokerSetup.HOST_PATTERN)
+ 25      mqtt_bridge_host: str | None = Field(None, pattern=BrokerSetup.HOST_PATTERN)
+ 26      mqtt_bridge_port: int = Field(BrokerSetup.DEFAULT_BRIDGE_PORT, ge=1, le=65535)
+ 27      mqtt_bridge_client_id: str = Field(
+ 28          BrokerSetup.DEFAULT_BRIDGE_CLIENT_ID, pattern=BrokerSetup.CLIENT_ID_PATTERN
+ 29      )
+ 30  
+ 31  
+ 32  @dataclass(frozen=True, slots=True)
+ 33  class ServerNames:
+ 34      hosts: tuple[str, ...]
+ 35      addresses: tuple[Address, ...]
+ 36  
+ 37      @classmethod
+ 38      def for_public_host(cls, public_host: str) -> "ServerNames":
+ 39          hosts = list(BrokerSetup.INTERNAL_HOSTS)
+ 40          addresses = [ipaddress.ip_address(value) for value in BrokerSetup.INTERNAL_ADDRESSES]
+ 41          try:
+ 42              address = ipaddress.ip_address(public_host)
+ 43          except ValueError:
+ 44              if public_host not in hosts:
+ 45                  hosts.insert(0, public_host)
+ 46          else:
+ 47              if address not in addresses:
+ 48                  addresses.insert(0, address)
+ 49          return cls(tuple(hosts), tuple(addresses))
+ 50  
+ 51      def alternative_names(self) -> list[x509.GeneralName]:
+ 52          return [
+ 53              *(x509.DNSName(host) for host in self.hosts),
+ 54              *(x509.IPAddress(address) for address in self.addresses),
+ 55          ]
+ 56  
+ 57  
+ 58  @dataclass(frozen=True, slots=True)
+ 59  class Authority:
+ 60      certificate: x509.Certificate
+ 61      key: ec.EllipticCurvePrivateKey
+ 62  
+ 63  
+ 64  @dataclass(frozen=True, slots=True)
+ 65  class BrokerReport:
+ 66      authority_issued: bool
+ 67      server_issued: bool
+ 68      bridge_enabled: bool
+ 69  
+ 70  
+ 71  def _write(path: Path, data: bytes, mode: int) -> None:
+ 72      temporary = path.with_name(f".{path.name}.tmp")
+ 73      descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+ 74      with os.fdopen(descriptor, "wb") as stream:
+ 75          stream.write(data)
+ 76      os.chmod(temporary, mode)
+ 77      os.replace(temporary, path)
+ 78  
+ 79  
+ 80  def _name(common_name: str) -> x509.Name:
+ 81      return x509.Name(
+ 82          [
+ 83              x509.NameAttribute(NameOID.ORGANIZATION_NAME, BrokerSetup.ORGANIZATION),
+ 84              x509.NameAttribute(NameOID.COMMON_NAME, common_name),
+ 85          ]
+ 86      )
+ 87  
+ 88  
+ 89  def _key_bytes(key: ec.EllipticCurvePrivateKey) -> bytes:
+ 90      return key.private_bytes(
+ 91          serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+ 92      )
+ 93  
+ 94  
+ 95  def _is_current(certificate: x509.Certificate, now: datetime) -> bool:
+ 96      return (
+ 97          certificate.not_valid_before_utc <= now
+ 98          and certificate.not_valid_after_utc - BrokerSetup.RENEW_BEFORE > now
+ 99      )
+100  
+101  
+102  def _load_authority(directory: Path, now: datetime) -> Authority | None:
+103      cert_path = directory / BrokerSetup.AUTHORITY_CERT
+104      key_path = directory / BrokerSetup.AUTHORITY_KEY
+105      if not cert_path.is_file() or not key_path.is_file():
+106          return None
+107      certificate = x509.load_pem_x509_certificate(cert_path.read_bytes())
+108      key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
+109      if not isinstance(key, ec.EllipticCurvePrivateKey) or not _is_current(certificate, now):
+110          return None
+111      if certificate.public_key() != key.public_key():
+112          return None
+113      return Authority(certificate, key)
+114  
+115  
+116  def _issue_authority(directory: Path, now: datetime) -> Authority:
+117      key = ec.generate_private_key(ec.SECP256R1())
+118      name = _name(BrokerSetup.AUTHORITY_NAME)
+119      certificate = (
+120          x509.CertificateBuilder()
+121          .subject_name(name)
+122          .issuer_name(name)
+123          .public_key(key.public_key())
+124          .serial_number(x509.random_serial_number())
+125          .not_valid_before(now)
+126          .not_valid_after(now + BrokerSetup.AUTHORITY_VALIDITY)
+127          .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+128          .add_extension(
+129              x509.KeyUsage(
+130                  digital_signature=False,
+131                  content_commitment=False,
+132                  key_encipherment=False,
+133                  data_encipherment=False,
+134                  key_agreement=False,
+135                  key_cert_sign=True,
+136                  crl_sign=True,
+137                  encipher_only=False,
+138                  decipher_only=False,
+139              ),
+140              critical=True,
+141          )
+142          .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+143          .sign(key, hashes.SHA256())
+144      )
+145      _write(directory / BrokerSetup.AUTHORITY_KEY, _key_bytes(key), BrokerSetup.PRIVATE_KEY_MODE)
+146      _write(
+147          directory / BrokerSetup.AUTHORITY_CERT,
+148          certificate.public_bytes(serialization.Encoding.PEM),
+149          BrokerSetup.PUBLIC_FILE_MODE,
+150      )
+151      return Authority(certificate, key)
+152  
+153  
+154  def _server_is_valid(directory: Path, authority: Authority, names: ServerNames, now: datetime) -> bool:
+155      cert_path = directory / BrokerSetup.SERVER_CERT
+156      if not cert_path.is_file() or not (directory / BrokerSetup.SERVER_KEY).is_file():
+157          return False
+158      certificate = x509.load_pem_x509_certificate(cert_path.read_bytes())
+159      if certificate.issuer != authority.certificate.subject or not _is_current(certificate, now):
+160          return False
+161      try:
+162          certificate.verify_directly_issued_by(authority.certificate)
+163      except (InvalidSignature, ValueError, TypeError):
+164          return False
+165      try:
+166          present = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+167      except x509.ExtensionNotFound:
+168          return False
+169      return set(names.hosts) <= set(present.get_values_for_type(x509.DNSName)) and set(names.addresses) <= set(
+170          present.get_values_for_type(x509.IPAddress)
+171      )
+172  
+173  
+174  def _issue_server(directory: Path, authority: Authority, names: ServerNames, now: datetime) -> None:
+175      key = ec.generate_private_key(ec.SECP256R1())
+176      certificate = (
+177          x509.CertificateBuilder()
+178          .subject_name(_name(names.hosts[0]))
+179          .issuer_name(authority.certificate.subject)
+180          .public_key(key.public_key())
+181          .serial_number(x509.random_serial_number())
+182          .not_valid_before(now)
+183          .not_valid_after(now + BrokerSetup.SERVER_VALIDITY)
+184          .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+185          .add_extension(x509.SubjectAlternativeName(names.alternative_names()), critical=False)
+186          .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+187          .add_extension(
+188              x509.AuthorityKeyIdentifier.from_issuer_public_key(authority.key.public_key()), critical=False
+189          )
+190          .sign(authority.key, hashes.SHA256())
+191      )
+192      _write(directory / BrokerSetup.SERVER_KEY, _key_bytes(key), BrokerSetup.PRIVATE_KEY_MODE)
+193      _write(
+194          directory / BrokerSetup.SERVER_CERT,
+195          certificate.public_bytes(serialization.Encoding.PEM),
+196          BrokerSetup.PUBLIC_FILE_MODE,
+197      )
+198  
+199  
+200  def render_bridge(settings: BrokerSettings) -> str | None:
+201      if not settings.mqtt_bridge_host:
+202          return None
+203      inbound = [f"topic {topic_for('+', kind)} in {DeviceMessaging.QOS}" for kind in BrokerSetup.INBOUND_KINDS]
+204      outbound = [
+205          f"topic {topic_for('+', kind)} out {DeviceMessaging.QOS}" for kind in BrokerSetup.OUTBOUND_KINDS
+206      ]
+207      lines = [
+208          f"connection {BrokerSetup.BRIDGE_NAME}",
+209          f"address {settings.mqtt_bridge_host}:{settings.mqtt_bridge_port}",
+210          f"remote_clientid {settings.mqtt_bridge_client_id}",
+211          f"bridge_protocol_version {BrokerSetup.BRIDGE_PROTOCOL}",
+212          f"bridge_cafile {BrokerSetup.SYSTEM_CA_BUNDLE}",
+213          "bridge_insecure false",
+214          "cleansession true",
+215          "try_private false",
+216          "notifications false",
+217          *inbound,
+218          *outbound,
+219      ]
+220      return "\n".join(lines) + "\n"
+221  
+222  
+223  def prepare_broker(
+224      certificate_dir: Path, config_dir: Path, settings: BrokerSettings, now: datetime
+225  ) -> BrokerReport:
+226      certificate_dir.mkdir(parents=True, exist_ok=True)
+227      config_dir.mkdir(parents=True, exist_ok=True)
+228  
+229      authority = _load_authority(certificate_dir, now)
+230      authority_issued = authority is None
+231      if authority is None:
+232          authority = _issue_authority(certificate_dir, now)
+233  
+234      names = ServerNames.for_public_host(settings.public_host)
+235      server_issued = not _server_is_valid(certificate_dir, authority, names, now)
+236      if server_issued:
+237          _issue_server(certificate_dir, authority, names, now)
+238  
+239      bridge_path = config_dir / BrokerSetup.BRIDGE_CONFIG
+240      bridge = render_bridge(settings)
+241      if bridge is None:
+242          bridge_path.unlink(missing_ok=True)
+243      else:
+244          _write(bridge_path, bridge.encode("utf-8"), BrokerSetup.PUBLIC_FILE_MODE)
+245      return BrokerReport(authority_issued, server_issued, bridge is not None)
+
+Лістинг 14 – Контроль стану фонових служб (app/core/heartbeat.py, app/healthcheck.py)
+  1  from datetime import datetime, timedelta
+  2  from pathlib import Path
+  3  
+  4  from app.core.constants import Heartbeat
+  5  
+  6  
+  7  def heartbeat_path(directory: Path, component: str) -> Path:
+  8      return directory / f"{component}{Heartbeat.FILE_SUFFIX}"
+  9  
+ 10  
+ 11  def beat(path: Path) -> None:
+ 12      path.touch()
+ 13  
+ 14  
+ 15  def is_alive(path: Path, now: datetime, max_age: timedelta) -> bool:
+ 16      try:
+ 17          modified = path.stat().st_mtime
+ 18      except FileNotFoundError:
+ 19          return False
+ 20      return now.timestamp() - modified <= max_age.total_seconds()
+ 21  
+ 22  import argparse
+ 23  import sys
+ 24  from datetime import timedelta
+ 25  
+ 26  from app.core.clock import utc_now
+ 27  from app.core.config import get_settings
+ 28  from app.core.constants import Heartbeat
+ 29  from app.core.heartbeat import heartbeat_path, is_alive
+ 30  
+ 31  
+ 32  def main() -> None:
+ 33      parser = argparse.ArgumentParser(description="Check the heartbeat of a background component")
+ 34      parser.add_argument("component", choices=[Heartbeat.WORKER, Heartbeat.GATEWAY])
+ 35      arguments = parser.parse_args()
+ 36      settings = get_settings()
+ 37      max_age = Heartbeat.MAX_AGE
+ 38      if arguments.component == Heartbeat.WORKER:
+ 39          max_age = max(max_age, timedelta(seconds=settings.worker_poll_seconds * Heartbeat.MISSED_CYCLES))
+ 40      path = heartbeat_path(settings.heartbeat_dir, arguments.component)
+ 41      if not is_alive(path, utc_now(), max_age):
+ 42          print(f"{arguments.component} heartbeat is missing or stale")
+ 43          sys.exit(1)
+ 44  
+ 45  
+ 46  if __name__ == "__main__":
+ 47      main()
+
+Лістинг 15 – Наскрізна перевірка розгортання (scripts/smoke_test.py)
+  1  import argparse
+  2  import secrets
+  3  import ssl
+  4  import sys
+  5  from collections.abc import Callable
+  6  from datetime import UTC, datetime
+  7  from pathlib import Path
+  8  from typing import Any
+  9  
+ 10  import httpx2
+ 11  from pydantic import Field, SecretStr
+ 12  from pydantic_settings import BaseSettings, SettingsConfigDict
+ 13  
+ 14  from app.core.config import BASE_DIR
+ 15  from app.core.constants import DeploymentCheck, DeviceMessaging
+ 16  from app.core.enums import LocationKind
+ 17  from app.domain.device_messages import topic_for
+ 18  from app.simulation.device import BrokerEndpoint, SimulatedDevice, count_deliveries, reading_series
+ 19  
+ 20  OUT_DIR = BASE_DIR.joinpath(*DeploymentCheck.OUT_DIR)
+ 21  API = DeploymentCheck.API_PREFIX
+ 22  
+ 23  
+ 24  class SmokeSettings(BaseSettings):
+ 25      model_config = SettingsConfigDict(
+ 26          env_file=BASE_DIR / ".env", env_file_encoding="utf-8-sig", extra="ignore"
+ 27      )
+ 28  
+ 29      public_host: str = DeploymentCheck.DEFAULT_HOST
+ 30      http_port: int = Field(DeploymentCheck.DEFAULT_HTTP_PORT, ge=1, le=65535)
+ 31      https_port: int = Field(DeploymentCheck.DEFAULT_HTTPS_PORT, ge=1, le=65535)
+ 32      mqtts_port: int = Field(DeploymentCheck.DEFAULT_MQTTS_PORT, ge=1, le=65535)
+ 33      seed_admin_email: str
+ 34      seed_admin_password: SecretStr
+ 35  
+ 36  
+ 37  class SmokeCheckError(Exception):
+ 38      pass
+ 39  
+ 40  
+ 41  def expect(condition: bool, message: str) -> None:
+ 42      if not condition:
+ 43          raise SmokeCheckError(message)
+ 44  
+ 45  
+ 46  def expect_status(response: httpx2.Response, status: int) -> None:
+ 47      expect(
+ 48          response.status_code == status,
+ 49          f"{response.request.method} {response.request.url.path} returned {response.status_code}: "
+ 50          f"{response.text[:200]}",
+ 51      )
+ 52  
+ 53  
+ 54  def payload(response: httpx2.Response, status: int) -> Any:
+ 55      expect_status(response, status)
+ 56      return response.json()
+ 57  
+ 58  
+ 59  class SmokeTest:
+ 60      def __init__(self, settings: SmokeSettings, https_ca: Path, mqtt_ca: Path) -> None:
+ 61          self._settings = settings
+ 62          port = "" if settings.https_port == DeploymentCheck.DEFAULT_HTTPS_PORT else f":{settings.https_port}"
+ 63          self._base_url = f"https://{settings.public_host}{port}"
+ 64          self._http = httpx2.Client(
+ 65              base_url=self._base_url,
+ 66              verify=ssl.create_default_context(cafile=str(https_ca) if https_ca.is_file() else None),
+ 67              timeout=DeploymentCheck.HTTP_TIMEOUT_S,
+ 68          )
+ 69          self._broker = BrokerEndpoint(settings.public_host, settings.mqtts_port, mqtt_ca)
+ 70          suffix = secrets.token_hex(DeploymentCheck.SUFFIX_BYTES)
+ 71          self._email = f"smoke-{suffix}@{DeploymentCheck.EMAIL_DOMAIN}"
+ 72          self._password = secrets.token_urlsafe(DeploymentCheck.SUFFIX_BYTES * 3)
+ 73          self._serial = f"SMOKE-{suffix.upper()}"
+ 74          self._user_headers: dict[str, str] = {}
+ 75          self._device: dict[str, Any] = {}
+ 76  
+ 77      def steps(self) -> list[tuple[str, Callable[[], str]]]:
+ 78          return [
+ 79              ("HTTPS and database health", self.health),
+ 80              ("HTTP redirects to HTTPS", self.redirect),
+ 81              ("Security headers", self.headers),
+ 82              ("Interactive API documentation", self.documentation),
+ 83              ("Administration API", self.administration),
+ 84              ("User registration and login", self.account),
+ 85              ("Storage location and IoT device", self.device),
+ 86              ("Signed telemetry over MQTT TLS", self.telemetry),
+ 87              ("Telemetry stored by the server", self.stored),
+ 88              ("Broker denies foreign topics", self.broker_acl),
+ 89          ]
+ 90  
+ 91      def health(self) -> str:
+ 92          body = payload(self._http.get("/health"), 200)
+ 93          expect(body.get("status") == "ok", f"health status is {body}")
+ 94          return f"version {body.get('version')}"
+ 95  
+ 96      def redirect(self) -> str:
+ 97          port = (
+ 98              ""
+ 99              if self._settings.http_port == DeploymentCheck.DEFAULT_HTTP_PORT
+100              else f":{self._settings.http_port}"
+101          )
+102          response = httpx2.get(
+103              f"http://{self._settings.public_host}{port}/health", timeout=DeploymentCheck.HTTP_TIMEOUT_S
+104          )
+105          location = response.headers.get("location", "")
+106          expect(
+107              response.status_code in DeploymentCheck.REDIRECT_STATUSES, f"HTTP answered {response.status_code}"
+108          )
+109          expect(location.startswith("https://"), f"redirect goes to {location}")
+110          return location
+111  
+112      def headers(self) -> str:
+113          response = self._http.get("/health")
+114          missing = [name for name in DeploymentCheck.REQUIRED_HEADERS if name not in response.headers]
+115          expect(not missing, f"missing headers: {', '.join(missing)}")
+116          expect(DeploymentCheck.HIDDEN_HEADER not in response.headers, "Server header is exposed")
+117          return ", ".join(DeploymentCheck.REQUIRED_HEADERS)
+118  
+119      def documentation(self) -> str:
+120          expect_status(self._http.get("/docs"), 200)
+121          schema = payload(self._http.get("/openapi.json"), 200)
+122          return f"{len(schema['paths'])} paths"
+123  
+124      def administration(self) -> str:
+125          headers = self._login(
+126              self._settings.seed_admin_email, self._settings.seed_admin_password.get_secret_value()
+127          )
+128          statistics = payload(self._http.get(f"{API}/admin/statistics", headers=headers), 200)
+129          jobs = payload(self._http.get(f"{API}/admin/jobs", headers=headers), 200)
+130          return f"{len(statistics)} statistics groups, {len(jobs)} background jobs"
+131  
+132      def account(self) -> str:
+133          payload(
+134              self._http.post(
+135                  f"{API}/auth/register",
+136                  json={"email": self._email, "password": self._password, "full_name": "Smoke Test"},
+137              ),
+138              201,
+139          )
+140          self._user_headers = self._login(self._email, self._password)
+141          return self._email
+142  
+143      def device(self) -> str:
+144          location = payload(
+145              self._http.post(
+146                  f"{API}/locations",
+147                  json={"name": "Smoke fridge", "kind": LocationKind.FRIDGE.value},
+148                  headers=self._user_headers,
+149              ),
+150              201,
+151          )
+152          self._device = payload(
+153              self._http.post(
+154                  f"{API}/devices",
+155                  json={"serial_number": self._serial, "name": "Smoke module", "location_id": location["id"]},
+156                  headers=self._user_headers,
+157              ),
+158              201,
+159          )
+160          return self._serial
+161  
+162      def telemetry(self) -> str:
+163          readings = reading_series(
+164              list(DeploymentCheck.TEMPERATURES), datetime.now(UTC), DeploymentCheck.READING_STEP
+165          )
+166          with SimulatedDevice(self._serial, self._device["device_token"], self._broker) as device:
+167              device.send_telemetry(readings)
+168              config = device.wait_reply(DeviceMessaging.PUBLISH_TIMEOUT_S)
+169          if config is None:
+170              raise SmokeCheckError("no signed configuration came back from the server")
+171          return f"config: interval {config.measure_interval_s} s"
+172  
+173      def stored(self) -> str:
+174          device_id = self._device["device"]["id"]
+175          rows = payload(
+176              self._http.get(f"{API}/devices/{device_id}/telemetry", headers=self._user_headers), 200
+177          )
+178          expect(len(rows) == len(DeploymentCheck.TEMPERATURES), f"server stored {len(rows)} readings")
+179          return f"{len(rows)} readings"
+180  
+181      def broker_acl(self) -> str:
+182          foreign = topic_for("+", DeviceMessaging.CONFIG)
+183          delivered = count_deliveries(
+184              self._broker, f"{self._serial}-probe", foreign, DeploymentCheck.ACL_PROBE_WAIT_S
+185          )
+186          expect(delivered == 0, f"anonymous client received {delivered} messages from {foreign}")
+187          return f"no foreign configurations delivered from {foreign}"
+188  
+189      def cleanup(self) -> None:
+190          if self._user_headers:
+191              self._http.post(
+192                  f"{API}/users/me/delete", json={"password": self._password}, headers=self._user_headers
+193              )
+194          self._http.close()
+195  
+196      def _login(self, email: str, password: str) -> dict[str, str]:
+197          tokens = payload(
+198              self._http.post(f"{API}/auth/login", json={"email": email, "password": password}), 200
+199          )
+200          return {"Authorization": f"Bearer {tokens['access_token']}"}
+201  
+202  
+203  def parse_arguments() -> argparse.Namespace:
+204      parser = argparse.ArgumentParser(description="End-to-end check of a deployed LikoLens system")
+205      parser.add_argument("--https-ca", type=Path, default=OUT_DIR / DeploymentCheck.HTTPS_ROOT)
+206      parser.add_argument("--mqtt-ca", type=Path, default=OUT_DIR / DeploymentCheck.MQTT_CA)
+207      return parser.parse_args()
+208  
+209  
+210  def main() -> None:
+211      arguments = parse_arguments()
+212      smoke = SmokeTest(SmokeSettings(), arguments.https_ca, arguments.mqtt_ca)
+213      failures = 0
+214      try:
+215          for name, step in smoke.steps():
+216              try:
+217                  detail = step()
+218              except (SmokeCheckError, OSError, ValueError, httpx2.HTTPError) as error:
+219                  failures += 1
+220                  print(f"FAIL  {name}: {error}")
+221                  break
+222              print(f"OK    {name}: {detail}")
+223      finally:
+224          smoke.cleanup()
+225      if failures:
+226          sys.exit(1)
+227      print("Deployment check passed")
+228  
+229  
+230  if __name__ == "__main__":
+231      main()
