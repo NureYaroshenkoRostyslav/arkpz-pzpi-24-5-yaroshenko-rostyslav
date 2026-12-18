@@ -1,0 +1,17 @@
+{
+  "alcohol": ["алкогол", "alcohol"],
+  "bleeding_disorder": ["кровотеч", "гемофілі", "bleeding", "hemophilia", "haemophilia"],
+  "heart_failure": ["серцева недостатн", "серцеву недостатн", "серцевої недостатн", "heart failure"],
+  "hypoglycemia": ["гіпоглікемі", "hypoglyc"],
+  "kidney_failure": ["ниркова недостатн", "ниркову недостатн", "ниркової недостатн", "kidney failure", "renal failure"],
+  "kidney_stones": ["сечокам", "камені в нирках", "kidney stone", "urolithiasis"],
+  "liver_failure": ["печінкова недостатн", "печінкову недостатн", "печінкової недостатн", "цироз", "гепатит", "liver failure", "cirrhosis", "hepatitis"],
+  "penicillin_allergy": ["пеніцилін", "амоксицилін", "penicillin", "amoxicillin"],
+  "peptic_ulcer": ["виразк", "peptic ulcer", "gastric ulcer", "stomach ulcer"],
+  "thrombosis": ["тромбоз", "тромбофлеб", "thrombos", "thrombophleb"],
+  "lactation": ["годування груддю", "годую груддю", "лактаці", "breastfeeding", "lactation"],
+  "diabetes": ["діабет", "diabetes"],
+  "asthma": ["астм", "asthma"],
+  "epilepsy": ["епілепс", "epilep"],
+  "glaucoma": ["глауком", "glaucoma"]
+}

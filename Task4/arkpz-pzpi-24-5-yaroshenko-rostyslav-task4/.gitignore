@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+uploads/
+.mypy_cache/
+.ruff_cache/
+backups/
