@@ -286,14 +286,14 @@ MF-13 | Користувачі, журнал аудиту, статистика,
 
 3.6 Тестування
 
-Перед фіксацією змін виконано повну перевірку якості: статичний аналіз ruff і перевірка типів mypy (124 файли) не виявили помилок, alembic check підтвердив відповідність моделей і міграцій. Автоматичні тести серверної частини (255 тестів) завершилися успішно; один тест прав доступу до файлів пропускається в Windows, оскільки ця файлова система не підтримує права POSIX, і виконується в CI на Linux. Модульні тести прошивки IoT-модуля (97 тестів) також завершилися успішно.
+Перед фіксацією змін виконано повну перевірку якості: статичний аналіз ruff і перевірка типів mypy (124 файли) не виявили помилок, alembic check підтвердив відповідність моделей і міграцій. Автоматичні тести серверної частини (256 тестів) завершилися успішно; один тест прав доступу до файлів пропускається в Windows, оскільки ця файлова система не підтримує права POSIX, і виконується в CI на Linux. Модульні тести прошивки IoT-модуля (97 тестів) також завершилися успішно.
 Нові тести покривають: створення .env із секретами та збереження наявних значень; видачу, повторне використання й перевипуск сертифікатів брокера; відхилення небезпечних значень параметрів мосту; відповідність версії образу, користувача шлюзу та шаблонів прав доступу у файлах розгортання; heartbeat фонових служб; очищення конфігурації після видалення модуля та облікового запису, зокрема коли брокер недоступний. Розгортання повністю перевірено на комп'ютері розробника (лістинг 6) і перевіряється в GitHub Actions.
 Перед фіксацією виконано огляд коду. За його результатами виправлено: перезапуск брокера після оновлення сертифікатів і пароля шлюзу; вимкнення мосту до публічного брокера за замовчуванням; права на виконання сценарію deploy.sh у репозиторії; запуск перевірки на сервері з доменним іменем без локального кореневого сертифіката; розпізнавання відповіді сервера за ознакою retain замість порівняння часу двох годинників; вилучення deploy/out з контексту збирання образу.
 
 4 ВИСНОВКИ
 
 У результаті виконання лабораторної роботи програмну систему LikoLens розгорнуто в контейнерах Docker: зворотний проксі Caddy з HTTPS, REST API, служба фонових завдань, MQTT-шлюз, брокер Mosquitto з TLS і правами доступу та база даних PostgreSQL. Розгортання виконується однією командою, генерує секрети й сертифікати, чекає готовності всіх служб і завершується наскрізною перевіркою.
-Систему перевірено та налаштовано: HTTPS і заголовки безпеки, ізоляція внутрішніх служб, обмеження прав модулів на брокері, контроль стану фонових служб, очищення конфігурації видалених модулів. Продемонстровано бізнес-логіку, функції адміністрування серверної частини й бізнес-логіки, налаштування IoT-клієнта та його взаємодію із сервером. Усі 255 тестів сервера та 97 тестів прошивки завершуються успішно.
+Систему перевірено та налаштовано: HTTPS і заголовки безпеки, ізоляція внутрішніх служб, обмеження прав модулів на брокері, контроль стану фонових служб, очищення конфігурації видалених модулів. Продемонстровано бізнес-логіку, функції адміністрування серверної частини й бізнес-логіки, налаштування IoT-клієнта та його взаємодію із сервером. Усі 256 тестів сервера та 97 тестів прошивки завершуються успішно.
 
 ДОДАТОК А
 
@@ -755,7 +755,7 @@ MF-13 | Користувачі, журнал аудиту, статистика,
   9  from cryptography.hazmat.primitives import hashes, serialization
  10  from cryptography.hazmat.primitives.asymmetric import ec
  11  from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
- 12  from pydantic import Field
+ 12  from pydantic import Field, field_validator
  13  from pydantic_settings import BaseSettings, SettingsConfigDict
  14  
  15  from app.core.constants import BrokerSetup, DeviceMessaging
@@ -774,221 +774,228 @@ MF-13 | Користувачі, журнал аудиту, статистика,
  28          BrokerSetup.DEFAULT_BRIDGE_CLIENT_ID, pattern=BrokerSetup.CLIENT_ID_PATTERN
  29      )
  30  
- 31  
- 32  @dataclass(frozen=True, slots=True)
- 33  class ServerNames:
- 34      hosts: tuple[str, ...]
- 35      addresses: tuple[Address, ...]
- 36  
- 37      @classmethod
- 38      def for_public_host(cls, public_host: str) -> "ServerNames":
- 39          hosts = list(BrokerSetup.INTERNAL_HOSTS)
- 40          addresses = [ipaddress.ip_address(value) for value in BrokerSetup.INTERNAL_ADDRESSES]
- 41          try:
- 42              address = ipaddress.ip_address(public_host)
- 43          except ValueError:
- 44              if public_host not in hosts:
- 45                  hosts.insert(0, public_host)
- 46          else:
- 47              if address not in addresses:
- 48                  addresses.insert(0, address)
- 49          return cls(tuple(hosts), tuple(addresses))
- 50  
- 51      def alternative_names(self) -> list[x509.GeneralName]:
- 52          return [
- 53              *(x509.DNSName(host) for host in self.hosts),
- 54              *(x509.IPAddress(address) for address in self.addresses),
- 55          ]
- 56  
+ 31      @field_validator("mqtt_bridge_host", mode="before")
+ 32      @classmethod
+ 33      def _blank_host_disables_bridge(cls, value: object) -> object:
+ 34          if isinstance(value, str) and not value.strip():
+ 35              return None
+ 36          return value
+ 37  
+ 38  
+ 39  @dataclass(frozen=True, slots=True)
+ 40  class ServerNames:
+ 41      hosts: tuple[str, ...]
+ 42      addresses: tuple[Address, ...]
+ 43  
+ 44      @classmethod
+ 45      def for_public_host(cls, public_host: str) -> "ServerNames":
+ 46          hosts = list(BrokerSetup.INTERNAL_HOSTS)
+ 47          addresses = [ipaddress.ip_address(value) for value in BrokerSetup.INTERNAL_ADDRESSES]
+ 48          try:
+ 49              address = ipaddress.ip_address(public_host)
+ 50          except ValueError:
+ 51              if public_host not in hosts:
+ 52                  hosts.insert(0, public_host)
+ 53          else:
+ 54              if address not in addresses:
+ 55                  addresses.insert(0, address)
+ 56          return cls(tuple(hosts), tuple(addresses))
  57  
- 58  @dataclass(frozen=True, slots=True)
- 59  class Authority:
- 60      certificate: x509.Certificate
- 61      key: ec.EllipticCurvePrivateKey
- 62  
+ 58      def alternative_names(self) -> list[x509.GeneralName]:
+ 59          return [
+ 60              *(x509.DNSName(host) for host in self.hosts),
+ 61              *(x509.IPAddress(address) for address in self.addresses),
+ 62          ]
  63  
- 64  @dataclass(frozen=True, slots=True)
- 65  class BrokerReport:
- 66      authority_issued: bool
- 67      server_issued: bool
- 68      bridge_enabled: bool
+ 64  
+ 65  @dataclass(frozen=True, slots=True)
+ 66  class Authority:
+ 67      certificate: x509.Certificate
+ 68      key: ec.EllipticCurvePrivateKey
  69  
  70  
- 71  def _write(path: Path, data: bytes, mode: int) -> None:
- 72      temporary = path.with_name(f".{path.name}.tmp")
- 73      descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
- 74      with os.fdopen(descriptor, "wb") as stream:
- 75          stream.write(data)
- 76      os.chmod(temporary, mode)
- 77      os.replace(temporary, path)
- 78  
- 79  
- 80  def _name(common_name: str) -> x509.Name:
- 81      return x509.Name(
- 82          [
- 83              x509.NameAttribute(NameOID.ORGANIZATION_NAME, BrokerSetup.ORGANIZATION),
- 84              x509.NameAttribute(NameOID.COMMON_NAME, common_name),
- 85          ]
- 86      )
- 87  
- 88  
- 89  def _key_bytes(key: ec.EllipticCurvePrivateKey) -> bytes:
- 90      return key.private_bytes(
- 91          serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
- 92      )
- 93  
+ 71  @dataclass(frozen=True, slots=True)
+ 72  class BrokerReport:
+ 73      authority_issued: bool
+ 74      server_issued: bool
+ 75      bridge_enabled: bool
+ 76  
+ 77  
+ 78  def _write(path: Path, data: bytes, mode: int) -> None:
+ 79      temporary = path.with_name(f".{path.name}.tmp")
+ 80      descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+ 81      with os.fdopen(descriptor, "wb") as stream:
+ 82          stream.write(data)
+ 83      os.chmod(temporary, mode)
+ 84      os.replace(temporary, path)
+ 85  
+ 86  
+ 87  def _name(common_name: str) -> x509.Name:
+ 88      return x509.Name(
+ 89          [
+ 90              x509.NameAttribute(NameOID.ORGANIZATION_NAME, BrokerSetup.ORGANIZATION),
+ 91              x509.NameAttribute(NameOID.COMMON_NAME, common_name),
+ 92          ]
+ 93      )
  94  
- 95  def _is_current(certificate: x509.Certificate, now: datetime) -> bool:
- 96      return (
- 97          certificate.not_valid_before_utc <= now
- 98          and certificate.not_valid_after_utc - BrokerSetup.RENEW_BEFORE > now
+ 95  
+ 96  def _key_bytes(key: ec.EllipticCurvePrivateKey) -> bytes:
+ 97      return key.private_bytes(
+ 98          serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
  99      )
 100  
 101  
-102  def _load_authority(directory: Path, now: datetime) -> Authority | None:
-103      cert_path = directory / BrokerSetup.AUTHORITY_CERT
-104      key_path = directory / BrokerSetup.AUTHORITY_KEY
-105      if not cert_path.is_file() or not key_path.is_file():
-106          return None
-107      certificate = x509.load_pem_x509_certificate(cert_path.read_bytes())
-108      key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
-109      if not isinstance(key, ec.EllipticCurvePrivateKey) or not _is_current(certificate, now):
-110          return None
-111      if certificate.public_key() != key.public_key():
-112          return None
-113      return Authority(certificate, key)
-114  
-115  
-116  def _issue_authority(directory: Path, now: datetime) -> Authority:
-117      key = ec.generate_private_key(ec.SECP256R1())
-118      name = _name(BrokerSetup.AUTHORITY_NAME)
-119      certificate = (
-120          x509.CertificateBuilder()
-121          .subject_name(name)
-122          .issuer_name(name)
-123          .public_key(key.public_key())
-124          .serial_number(x509.random_serial_number())
-125          .not_valid_before(now)
-126          .not_valid_after(now + BrokerSetup.AUTHORITY_VALIDITY)
-127          .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
-128          .add_extension(
-129              x509.KeyUsage(
-130                  digital_signature=False,
-131                  content_commitment=False,
-132                  key_encipherment=False,
-133                  data_encipherment=False,
-134                  key_agreement=False,
-135                  key_cert_sign=True,
-136                  crl_sign=True,
-137                  encipher_only=False,
-138                  decipher_only=False,
-139              ),
-140              critical=True,
-141          )
-142          .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
-143          .sign(key, hashes.SHA256())
-144      )
-145      _write(directory / BrokerSetup.AUTHORITY_KEY, _key_bytes(key), BrokerSetup.PRIVATE_KEY_MODE)
-146      _write(
-147          directory / BrokerSetup.AUTHORITY_CERT,
-148          certificate.public_bytes(serialization.Encoding.PEM),
-149          BrokerSetup.PUBLIC_FILE_MODE,
-150      )
-151      return Authority(certificate, key)
-152  
-153  
-154  def _server_is_valid(directory: Path, authority: Authority, names: ServerNames, now: datetime) -> bool:
-155      cert_path = directory / BrokerSetup.SERVER_CERT
-156      if not cert_path.is_file() or not (directory / BrokerSetup.SERVER_KEY).is_file():
-157          return False
-158      certificate = x509.load_pem_x509_certificate(cert_path.read_bytes())
-159      if certificate.issuer != authority.certificate.subject or not _is_current(certificate, now):
-160          return False
-161      try:
-162          certificate.verify_directly_issued_by(authority.certificate)
-163      except (InvalidSignature, ValueError, TypeError):
+102  def _is_current(certificate: x509.Certificate, now: datetime) -> bool:
+103      return (
+104          certificate.not_valid_before_utc <= now
+105          and certificate.not_valid_after_utc - BrokerSetup.RENEW_BEFORE > now
+106      )
+107  
+108  
+109  def _load_authority(directory: Path, now: datetime) -> Authority | None:
+110      cert_path = directory / BrokerSetup.AUTHORITY_CERT
+111      key_path = directory / BrokerSetup.AUTHORITY_KEY
+112      if not cert_path.is_file() or not key_path.is_file():
+113          return None
+114      certificate = x509.load_pem_x509_certificate(cert_path.read_bytes())
+115      key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
+116      if not isinstance(key, ec.EllipticCurvePrivateKey) or not _is_current(certificate, now):
+117          return None
+118      if certificate.public_key() != key.public_key():
+119          return None
+120      return Authority(certificate, key)
+121  
+122  
+123  def _issue_authority(directory: Path, now: datetime) -> Authority:
+124      key = ec.generate_private_key(ec.SECP256R1())
+125      name = _name(BrokerSetup.AUTHORITY_NAME)
+126      certificate = (
+127          x509.CertificateBuilder()
+128          .subject_name(name)
+129          .issuer_name(name)
+130          .public_key(key.public_key())
+131          .serial_number(x509.random_serial_number())
+132          .not_valid_before(now)
+133          .not_valid_after(now + BrokerSetup.AUTHORITY_VALIDITY)
+134          .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+135          .add_extension(
+136              x509.KeyUsage(
+137                  digital_signature=False,
+138                  content_commitment=False,
+139                  key_encipherment=False,
+140                  data_encipherment=False,
+141                  key_agreement=False,
+142                  key_cert_sign=True,
+143                  crl_sign=True,
+144                  encipher_only=False,
+145                  decipher_only=False,
+146              ),
+147              critical=True,
+148          )
+149          .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
+150          .sign(key, hashes.SHA256())
+151      )
+152      _write(directory / BrokerSetup.AUTHORITY_KEY, _key_bytes(key), BrokerSetup.PRIVATE_KEY_MODE)
+153      _write(
+154          directory / BrokerSetup.AUTHORITY_CERT,
+155          certificate.public_bytes(serialization.Encoding.PEM),
+156          BrokerSetup.PUBLIC_FILE_MODE,
+157      )
+158      return Authority(certificate, key)
+159  
+160  
+161  def _server_is_valid(directory: Path, authority: Authority, names: ServerNames, now: datetime) -> bool:
+162      cert_path = directory / BrokerSetup.SERVER_CERT
+163      if not cert_path.is_file() or not (directory / BrokerSetup.SERVER_KEY).is_file():
 164          return False
-165      try:
-166          present = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
-167      except x509.ExtensionNotFound:
-168          return False
-169      return set(names.hosts) <= set(present.get_values_for_type(x509.DNSName)) and set(names.addresses) <= set(
-170          present.get_values_for_type(x509.IPAddress)
-171      )
-172  
-173  
-174  def _issue_server(directory: Path, authority: Authority, names: ServerNames, now: datetime) -> None:
-175      key = ec.generate_private_key(ec.SECP256R1())
-176      certificate = (
-177          x509.CertificateBuilder()
-178          .subject_name(_name(names.hosts[0]))
-179          .issuer_name(authority.certificate.subject)
-180          .public_key(key.public_key())
-181          .serial_number(x509.random_serial_number())
-182          .not_valid_before(now)
-183          .not_valid_after(now + BrokerSetup.SERVER_VALIDITY)
-184          .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-185          .add_extension(x509.SubjectAlternativeName(names.alternative_names()), critical=False)
-186          .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
-187          .add_extension(
-188              x509.AuthorityKeyIdentifier.from_issuer_public_key(authority.key.public_key()), critical=False
-189          )
-190          .sign(authority.key, hashes.SHA256())
-191      )
-192      _write(directory / BrokerSetup.SERVER_KEY, _key_bytes(key), BrokerSetup.PRIVATE_KEY_MODE)
-193      _write(
-194          directory / BrokerSetup.SERVER_CERT,
-195          certificate.public_bytes(serialization.Encoding.PEM),
-196          BrokerSetup.PUBLIC_FILE_MODE,
-197      )
-198  
-199  
-200  def render_bridge(settings: BrokerSettings) -> str | None:
-201      if not settings.mqtt_bridge_host:
-202          return None
-203      inbound = [f"topic {topic_for('+', kind)} in {DeviceMessaging.QOS}" for kind in BrokerSetup.INBOUND_KINDS]
-204      outbound = [
-205          f"topic {topic_for('+', kind)} out {DeviceMessaging.QOS}" for kind in BrokerSetup.OUTBOUND_KINDS
-206      ]
-207      lines = [
-208          f"connection {BrokerSetup.BRIDGE_NAME}",
-209          f"address {settings.mqtt_bridge_host}:{settings.mqtt_bridge_port}",
-210          f"remote_clientid {settings.mqtt_bridge_client_id}",
-211          f"bridge_protocol_version {BrokerSetup.BRIDGE_PROTOCOL}",
-212          f"bridge_cafile {BrokerSetup.SYSTEM_CA_BUNDLE}",
-213          "bridge_insecure false",
-214          "cleansession true",
-215          "try_private false",
-216          "notifications false",
-217          *inbound,
-218          *outbound,
-219      ]
-220      return "\n".join(lines) + "\n"
-221  
-222  
-223  def prepare_broker(
-224      certificate_dir: Path, config_dir: Path, settings: BrokerSettings, now: datetime
-225  ) -> BrokerReport:
-226      certificate_dir.mkdir(parents=True, exist_ok=True)
-227      config_dir.mkdir(parents=True, exist_ok=True)
+165      certificate = x509.load_pem_x509_certificate(cert_path.read_bytes())
+166      if certificate.issuer != authority.certificate.subject or not _is_current(certificate, now):
+167          return False
+168      try:
+169          certificate.verify_directly_issued_by(authority.certificate)
+170      except (InvalidSignature, ValueError, TypeError):
+171          return False
+172      try:
+173          present = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+174      except x509.ExtensionNotFound:
+175          return False
+176      return set(names.hosts) <= set(present.get_values_for_type(x509.DNSName)) and set(names.addresses) <= set(
+177          present.get_values_for_type(x509.IPAddress)
+178      )
+179  
+180  
+181  def _issue_server(directory: Path, authority: Authority, names: ServerNames, now: datetime) -> None:
+182      key = ec.generate_private_key(ec.SECP256R1())
+183      certificate = (
+184          x509.CertificateBuilder()
+185          .subject_name(_name(names.hosts[0]))
+186          .issuer_name(authority.certificate.subject)
+187          .public_key(key.public_key())
+188          .serial_number(x509.random_serial_number())
+189          .not_valid_before(now)
+190          .not_valid_after(now + BrokerSetup.SERVER_VALIDITY)
+191          .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+192          .add_extension(x509.SubjectAlternativeName(names.alternative_names()), critical=False)
+193          .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
+194          .add_extension(
+195              x509.AuthorityKeyIdentifier.from_issuer_public_key(authority.key.public_key()), critical=False
+196          )
+197          .sign(authority.key, hashes.SHA256())
+198      )
+199      _write(directory / BrokerSetup.SERVER_KEY, _key_bytes(key), BrokerSetup.PRIVATE_KEY_MODE)
+200      _write(
+201          directory / BrokerSetup.SERVER_CERT,
+202          certificate.public_bytes(serialization.Encoding.PEM),
+203          BrokerSetup.PUBLIC_FILE_MODE,
+204      )
+205  
+206  
+207  def render_bridge(settings: BrokerSettings) -> str | None:
+208      if not settings.mqtt_bridge_host:
+209          return None
+210      inbound = [f"topic {topic_for('+', kind)} in {DeviceMessaging.QOS}" for kind in BrokerSetup.INBOUND_KINDS]
+211      outbound = [
+212          f"topic {topic_for('+', kind)} out {DeviceMessaging.QOS}" for kind in BrokerSetup.OUTBOUND_KINDS
+213      ]
+214      lines = [
+215          f"connection {BrokerSetup.BRIDGE_NAME}",
+216          f"address {settings.mqtt_bridge_host}:{settings.mqtt_bridge_port}",
+217          f"remote_clientid {settings.mqtt_bridge_client_id}",
+218          f"bridge_protocol_version {BrokerSetup.BRIDGE_PROTOCOL}",
+219          f"bridge_cafile {BrokerSetup.SYSTEM_CA_BUNDLE}",
+220          "bridge_insecure false",
+221          "cleansession true",
+222          "try_private false",
+223          "notifications false",
+224          *inbound,
+225          *outbound,
+226      ]
+227      return "\n".join(lines) + "\n"
 228  
-229      authority = _load_authority(certificate_dir, now)
-230      authority_issued = authority is None
-231      if authority is None:
-232          authority = _issue_authority(certificate_dir, now)
-233  
-234      names = ServerNames.for_public_host(settings.public_host)
-235      server_issued = not _server_is_valid(certificate_dir, authority, names, now)
-236      if server_issued:
-237          _issue_server(certificate_dir, authority, names, now)
-238  
-239      bridge_path = config_dir / BrokerSetup.BRIDGE_CONFIG
-240      bridge = render_bridge(settings)
-241      if bridge is None:
-242          bridge_path.unlink(missing_ok=True)
-243      else:
-244          _write(bridge_path, bridge.encode("utf-8"), BrokerSetup.PUBLIC_FILE_MODE)
-245      return BrokerReport(authority_issued, server_issued, bridge is not None)
+229  
+230  def prepare_broker(
+231      certificate_dir: Path, config_dir: Path, settings: BrokerSettings, now: datetime
+232  ) -> BrokerReport:
+233      certificate_dir.mkdir(parents=True, exist_ok=True)
+234      config_dir.mkdir(parents=True, exist_ok=True)
+235  
+236      authority = _load_authority(certificate_dir, now)
+237      authority_issued = authority is None
+238      if authority is None:
+239          authority = _issue_authority(certificate_dir, now)
+240  
+241      names = ServerNames.for_public_host(settings.public_host)
+242      server_issued = not _server_is_valid(certificate_dir, authority, names, now)
+243      if server_issued:
+244          _issue_server(certificate_dir, authority, names, now)
+245  
+246      bridge_path = config_dir / BrokerSetup.BRIDGE_CONFIG
+247      bridge = render_bridge(settings)
+248      if bridge is None:
+249          bridge_path.unlink(missing_ok=True)
+250      else:
+251          _write(bridge_path, bridge.encode("utf-8"), BrokerSetup.PUBLIC_FILE_MODE)
+252      return BrokerReport(authority_issued, server_issued, bridge is not None)
 
 Лістинг 14 – Контроль стану фонових служб (app/core/heartbeat.py, app/healthcheck.py)
   1  from datetime import datetime, timedelta
