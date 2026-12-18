@@ -23,7 +23,7 @@ from app.domain.device_messages import (
 )
 from app.mqtt_gateway import build_message_service
 from app.services.device_gateway import DeviceMessageError, OutgoingMessage
-from tests.conftest import API
+from tests.conftest import API, DEFAULT_PASSWORD
 
 SERIAL = "LL-1"
 TELEMETRY_TOPIC = topic_for(SERIAL, MessageKind.TELEMETRY)
@@ -275,3 +275,42 @@ def test_device_update_succeeds_when_broker_is_unreachable(
 
     assert response.status_code == 200, response.text
     assert response.json()["name"] == "Кухня"
+
+
+def test_deleted_device_config_is_cleared_from_broker(
+    client: TestClient, user_headers: dict[str, str], device_token: str
+) -> None:
+    publisher = RecordingPublisher()
+    cast(FastAPI, client.app).dependency_overrides[get_config_publisher] = lambda: publisher
+    device_id = client.get(f"{API}/devices", headers=user_headers).json()["items"][0]["id"]
+
+    response = client.delete(f"{API}/devices/{device_id}", headers=user_headers)
+
+    assert response.status_code == 204, response.text
+    assert publisher.messages == [OutgoingMessage(topic_for(SERIAL, "config"), "")]
+
+
+def test_deleted_account_clears_configs_of_its_devices(
+    client: TestClient, user_headers: dict[str, str], device_token: str
+) -> None:
+    publisher = RecordingPublisher()
+    cast(FastAPI, client.app).dependency_overrides[get_config_publisher] = lambda: publisher
+
+    response = client.post(
+        f"{API}/users/me/delete", headers=user_headers, json={"password": DEFAULT_PASSWORD}
+    )
+
+    assert response.status_code == 204, response.text
+    assert publisher.messages == [OutgoingMessage(topic_for(SERIAL, "config"), "")]
+
+
+def test_failed_retraction_does_not_block_device_deletion(
+    client: TestClient, user_headers: dict[str, str], device_token: str
+) -> None:
+    cast(FastAPI, client.app).dependency_overrides[get_config_publisher] = UnreachableBroker
+    device_id = client.get(f"{API}/devices", headers=user_headers).json()["items"][0]["id"]
+
+    response = client.delete(f"{API}/devices/{device_id}", headers=user_headers)
+
+    assert response.status_code == 204, response.text
+    assert client.get(f"{API}/devices/{device_id}", headers=user_headers).status_code == 404

@@ -27,6 +27,10 @@ class DeviceRepository(OwnedRepository[Device]):
         stmt = select(Device).where(Device.location_id == location_id).order_by(Device.created_at, Device.id)
         return self._session.scalars(stmt).unique().all()
 
+    def serials_owned(self, owner_id: uuid.UUID) -> list[str]:
+        stmt = select(Device.serial_number).where(Device.owner_id == owner_id).order_by(Device.serial_number)
+        return list(self._session.scalars(stmt).all())
+
     def count_owned(self, owner_id: uuid.UUID) -> int:
         stmt = select(func.count()).where(Device.owner_id == owner_id)
         return self._session.scalar(stmt) or 0

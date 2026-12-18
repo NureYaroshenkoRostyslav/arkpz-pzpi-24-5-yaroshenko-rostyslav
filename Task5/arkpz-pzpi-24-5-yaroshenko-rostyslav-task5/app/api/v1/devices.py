@@ -74,8 +74,15 @@ def rotate_device_token(
 
 
 @devices_router.delete("/{device_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_device(device_id: uuid.UUID, user: CurrentUser, service: DeviceServiceDep) -> None:
-    service.delete(user, device_id)
+def delete_device(
+    device_id: uuid.UUID,
+    user: CurrentUser,
+    service: DeviceServiceDep,
+    distributor: ConfigDistributorDep,
+    background: BackgroundTasks,
+) -> None:
+    serial_number = service.delete(user, device_id)
+    background.add_task(distributor.retract, [serial_number])
 
 
 @devices_router.get("/{device_id}/telemetry", response_model=list[TelemetryRead])

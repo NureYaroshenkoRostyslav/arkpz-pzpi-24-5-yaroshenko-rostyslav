@@ -1,11 +1,12 @@
 import uuid
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, BackgroundTasks, status
 
 from app.api.deps import (
     AccountServiceDep,
     AdminUser,
     ClientIP,
+    ConfigDistributorDep,
     CurrentUser,
     NotificationServiceDep,
     PageDep,
@@ -61,8 +62,15 @@ def export_account(user: CurrentUser, service: AccountServiceDep, ip: ClientIP) 
 
 
 @me_router.post("/delete", status_code=status.HTTP_204_NO_CONTENT)
-def delete_account(data: AccountDelete, user: CurrentUser, service: AccountServiceDep, ip: ClientIP) -> None:
-    service.delete(user, data.password, ip)
+def delete_account(
+    data: AccountDelete,
+    user: CurrentUser,
+    service: AccountServiceDep,
+    distributor: ConfigDistributorDep,
+    background: BackgroundTasks,
+    ip: ClientIP,
+) -> None:
+    background.add_task(distributor.retract, service.delete(user, data.password, ip))
 
 
 @me_router.get("/profiles", response_model=Page[HealthProfileRead])
@@ -154,5 +162,12 @@ def admin_update_user(
 
 
 @admin_router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-def admin_delete_user(user_id: uuid.UUID, admin: AdminUser, service: AccountServiceDep, ip: ClientIP) -> None:
-    service.delete_by_admin(admin, user_id, ip)
+def admin_delete_user(
+    user_id: uuid.UUID,
+    admin: AdminUser,
+    service: AccountServiceDep,
+    distributor: ConfigDistributorDep,
+    background: BackgroundTasks,
+    ip: ClientIP,
+) -> None:
+    background.add_task(distributor.retract, service.delete_by_admin(admin, user_id, ip))

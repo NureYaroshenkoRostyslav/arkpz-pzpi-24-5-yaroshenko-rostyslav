@@ -82,15 +82,15 @@ class AccountService(BaseService):
         self._commit()
         return exported
 
-    def delete(self, user: User, password: str, ip_address: str | None) -> None:
+    def delete(self, user: User, password: str, ip_address: str | None) -> list[str]:
         if not self._hasher.verify(user.password_hash, password):
             raise AuthenticationError("invalid_credentials")
         if user.role is UserRole.ADMIN:
             raise PermissionDeniedError("admin_self_delete")
         self._audit.record(AuditAction.ACCOUNT_DELETE, "user", user.id, None, ip_address)
-        self._erase(user)
+        return self._erase(user)
 
-    def delete_by_admin(self, admin: User, user_id: uuid.UUID, ip_address: str | None) -> None:
+    def delete_by_admin(self, admin: User, user_id: uuid.UUID, ip_address: str | None) -> list[str]:
         user = self._users.get(user_id)
         if user is None:
             raise NotFoundError("user")
@@ -99,14 +99,16 @@ class AccountService(BaseService):
         self._audit.record(
             AuditAction.USER_DELETE, "user", user.id, admin.id, ip_address, {"email": user.email}
         )
-        self._erase(user)
+        return self._erase(user)
 
-    def _erase(self, user: User) -> None:
+    def _erase(self, user: User) -> list[str]:
         directory = self._upload_dir / str(user.id)
+        serial_numbers = self._devices.serials_owned(user.id)
         self._certificates.revoke_for_owner(user.id, utc_now())
         self._users.delete(user)
         self._commit()
         shutil.rmtree(directory, ignore_errors=True)
+        return serial_numbers
 
 
 def _collect[SchemaT: BaseModel](

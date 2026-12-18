@@ -262,6 +262,84 @@ class CertificateRules:
     LOCK_KEY: Final = 1
 
 
+class BrokerSetup:
+    AUTHORITY_NAME: Final = "LikoLens MQTT CA"
+    ORGANIZATION: Final = "LikoLens"
+    AUTHORITY_VALIDITY: Final = timedelta(days=3650)
+    SERVER_VALIDITY: Final = timedelta(days=825)
+    RENEW_BEFORE: Final = timedelta(days=30)
+    AUTHORITY_CERT: Final = "ca.crt"
+    AUTHORITY_KEY: Final = "ca.key"
+    SERVER_CERT: Final = "server.crt"
+    SERVER_KEY: Final = "server.key"
+    BRIDGE_CONFIG: Final = "bridge.conf"
+    INTERNAL_HOSTS: Final = ("mosquitto", "localhost")
+    INTERNAL_ADDRESSES: Final = ("127.0.0.1",)
+    PRIVATE_KEY_MODE: Final = 0o600
+    PUBLIC_FILE_MODE: Final = 0o644
+    SYSTEM_CA_BUNDLE: Final = "/etc/ssl/certs/ca-certificates.crt"
+    BRIDGE_NAME: Final = "public-broker"
+    BRIDGE_PROTOCOL: Final = "mqttv311"
+    INBOUND_KINDS: Final = (DeviceMessaging.TELEMETRY, DeviceMessaging.STATUS)
+    OUTBOUND_KINDS: Final = (DeviceMessaging.CONFIG,)
+    HOST_PATTERN: Final = r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$"
+    CLIENT_ID_PATTERN: Final = r"^[A-Za-z0-9_-]{1,64}$"
+    DEFAULT_PUBLIC_HOST: Final = "localhost"
+    DEFAULT_BRIDGE_PORT: Final = 8883
+    DEFAULT_BRIDGE_CLIENT_ID: Final = "likolens-bridge"
+
+
+class EnvironmentSetup:
+    PLACEHOLDER: Final = "CHANGE_ME"
+    SECRET_BYTES: Final = 32
+    PASSWORD_BYTES: Final = 18
+    CLIENT_SUFFIX_BYTES: Final = 4
+    HEX_SECRETS: Final = frozenset({"JWT_SECRET"})
+    BASE64_SECRETS: Final = frozenset({"FIELD_ENCRYPTION_KEY"})
+    CLIENT_IDS: Final = frozenset({"MQTT_BRIDGE_CLIENT_ID"})
+    APPENDED_HEADER: Final = "# Added by scripts/init_env.py"
+    COMMENT: Final = "#"
+    ASSIGNMENT: Final = "="
+    FILE_MODE: Final = 0o600
+
+
+class Heartbeat:
+    WORKER: Final = "worker"
+    GATEWAY: Final = "gateway"
+    FILE_SUFFIX: Final = ".alive"
+    GATEWAY_INTERVAL_S: Final = 15
+    MAX_AGE: Final = timedelta(minutes=2)
+    MISSED_CYCLES: Final = 3
+
+
+class DeploymentCheck:
+    API_PREFIX: Final = "/api/v1"
+    OUT_DIR: Final = ("deploy", "out")
+    HTTPS_ROOT: Final = "https-root.crt"
+    MQTT_CA: Final = "mqtt-ca.crt"
+    DEMO_DEVICE_ENV: Final = "demo-device.env"
+    DEFAULT_HOST: Final = "localhost"
+    DEFAULT_HTTP_PORT: Final = 80
+    DEFAULT_HTTPS_PORT: Final = 443
+    DEFAULT_MQTTS_PORT: Final = 8883
+    TEMPERATURES: Final = (5.0, 5.2, 5.1)
+    EMAIL_DOMAIN: Final = "likolens.app"
+    SUFFIX_BYTES: Final = 6
+    HTTP_TIMEOUT_S: Final = 15.0
+    READING_STEP: Final = timedelta(minutes=1)
+    REDIRECT_STATUSES: Final = frozenset(
+        {
+            HTTPStatus.MOVED_PERMANENTLY,
+            HTTPStatus.FOUND,
+            HTTPStatus.TEMPORARY_REDIRECT,
+            HTTPStatus.PERMANENT_REDIRECT,
+        }
+    )
+    REQUIRED_HEADERS: Final = ("strict-transport-security", "x-content-type-options", "x-frame-options")
+    HIDDEN_HEADER: Final = "server"
+    ACL_PROBE_WAIT_S: Final = 3.0
+
+
 class TransferRules:
     MAX_ROWS: Final = 5000
     LIST_SEPARATOR: Final = "|"

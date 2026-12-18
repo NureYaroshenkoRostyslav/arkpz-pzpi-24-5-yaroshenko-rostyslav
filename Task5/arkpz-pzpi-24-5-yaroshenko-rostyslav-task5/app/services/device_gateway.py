@@ -58,6 +58,10 @@ def config_message(device: Device, config: DeviceConfig, now: datetime) -> Outgo
     return OutgoingMessage(topic, seal(signing_key(device.token_hash), topic, body))
 
 
+def config_retraction(serial_number: str) -> OutgoingMessage:
+    return OutgoingMessage(topic_for(serial_number, DeviceMessaging.CONFIG), "")
+
+
 class DeviceMessageService:
     def __init__(self, session: Session, telemetry: TelemetryService) -> None:
         self._devices = DeviceRepository(session)
@@ -119,6 +123,10 @@ class DeviceConfigDistributor:
 
     def message_for(self, device: Device, now: datetime) -> OutgoingMessage:
         return config_message(device, self._telemetry.device_config(device), now)
+
+    def retract(self, serial_numbers: list[str]) -> None:
+        for serial_number in serial_numbers:
+            self.deliver(config_retraction(serial_number))
 
     def deliver(self, message: OutgoingMessage) -> None:
         try:

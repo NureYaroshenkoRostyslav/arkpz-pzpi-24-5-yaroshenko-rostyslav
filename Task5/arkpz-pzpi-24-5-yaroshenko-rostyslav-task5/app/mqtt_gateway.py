@@ -1,5 +1,6 @@
 import logging
 import signal
+import threading
 from typing import Any
 
 import paho.mqtt.client as mqtt
@@ -8,7 +9,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.clock import utc_now
 from app.core.config import Settings, get_settings
-from app.core.constants import DeviceMessaging
+from app.core.constants import DeviceMessaging, Heartbeat
+from app.core.heartbeat import beat, heartbeat_path
 from app.db.session import get_session_factory
 from app.domain.device_messages import MessageKind, topic_for
 from app.integrations.mqtt import build_client
@@ -41,15 +43,21 @@ class DeviceGateway:
         self._client.on_connect = self._on_connect
         self._client.on_message = self._on_message
 
-    def run(self) -> None:
+    def run(self, stop: threading.Event) -> None:
         host = self._settings.mqtt_host
         if not host:
             raise SystemExit("MQTT_HOST is not configured")
-        self._client.connect(host, self._settings.mqtt_port, DeviceMessaging.KEEPALIVE_S)
-        self._client.loop_forever(retry_first_connection=True)
-
-    def stop(self) -> None:
-        self._client.disconnect()
+        heartbeat = heartbeat_path(self._settings.heartbeat_dir, Heartbeat.GATEWAY)
+        self._client.connect_async(host, self._settings.mqtt_port, DeviceMessaging.KEEPALIVE_S)
+        self._client.loop_start()
+        try:
+            while not stop.is_set():
+                if self._client.is_connected():
+                    beat(heartbeat)
+                stop.wait(Heartbeat.GATEWAY_INTERVAL_S)
+        finally:
+            self._client.disconnect()
+            self._client.loop_stop()
 
     def _on_connect(
         self, client: mqtt.Client, userdata: Any, flags: Any, reason: ReasonCode, properties: Any
@@ -80,9 +88,10 @@ class DeviceGateway:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     gateway = DeviceGateway(get_settings(), get_session_factory())
+    stop = threading.Event()
     for signal_number in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(signal_number, lambda *_: gateway.stop())
-    gateway.run()
+        signal.signal(signal_number, lambda *_: stop.set())
+    gateway.run(stop)
 
 
 if __name__ == "__main__":

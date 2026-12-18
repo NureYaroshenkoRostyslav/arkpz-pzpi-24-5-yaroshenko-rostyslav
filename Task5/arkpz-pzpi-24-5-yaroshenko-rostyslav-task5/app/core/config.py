@@ -1,3 +1,4 @@
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 
@@ -17,7 +18,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "LikoLens API"
-    app_version: str = "0.4.0"
+    app_version: str = "0.5.0"
     app_description: str = "REST API серверної частини програмної системи LikoLens"
     api_prefix: str = "/api/v1"
 
@@ -39,6 +40,7 @@ class Settings(BaseSettings):
     backup_dir: Path = BASE_DIR / "backups"
     tesseract_cmd: str | None = None
     worker_poll_seconds: int = Field(30, ge=1)
+    heartbeat_dir: Path = Path(tempfile.gettempdir())
 
     schedule_horizon_days: int = 30
 

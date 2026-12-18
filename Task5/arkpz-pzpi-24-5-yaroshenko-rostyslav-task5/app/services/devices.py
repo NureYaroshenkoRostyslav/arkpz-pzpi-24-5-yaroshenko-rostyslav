@@ -117,13 +117,15 @@ class DeviceService(BaseService):
         self._commit()
         return device, raw_token
 
-    def delete(self, owner: User, device_id: uuid.UUID) -> None:
+    def delete(self, owner: User, device_id: uuid.UUID) -> str:
         device = self.get(owner, device_id)
+        serial_number = device.serial_number
         now = utc_now()
         self._alerts.close_for_device(device.id, now)
         self._certificates.revoke_for_device(device.id, now)
         self._devices.delete(device)
         self._commit()
+        return serial_number
 
     def authenticate(self, raw_token: str) -> Device:
         device = self._devices.get_by_token_hash(hash_token(raw_token))
