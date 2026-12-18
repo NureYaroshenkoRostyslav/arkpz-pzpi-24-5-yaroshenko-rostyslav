@@ -159,7 +159,7 @@ class TestBrokerCertificates:
     def test_replaced_authority_forces_new_server_certificate(self, tmp_path: Path) -> None:
         prepare_broker(tmp_path, tmp_path / "conf", BrokerSettings(), NOW)
         (tmp_path / BrokerSetup.AUTHORITY_KEY).unlink()
-        report = prepare_broker(tmp_path, tmp_path / "conf", BrokerSettings(), NOW)
+        report = prepare_broker(tmp_path, tmp_path / "conf", BrokerSettings(mqtt_bridge_host=""), NOW)
         assert report.authority_issued
         assert report.server_issued
 
@@ -189,9 +189,13 @@ class TestBridge:
         enabled = BrokerSettings(mqtt_bridge_host="broker.emqx.io")
         assert prepare_broker(tmp_path, tmp_path / "conf", enabled, NOW).bridge_enabled
         assert (tmp_path / "conf" / BrokerSetup.BRIDGE_CONFIG).is_file()
-        report = prepare_broker(tmp_path, tmp_path / "conf", BrokerSettings(), NOW)
+        report = prepare_broker(tmp_path, tmp_path / "conf", BrokerSettings(mqtt_bridge_host=""), NOW)
         assert not report.bridge_enabled
         assert not (tmp_path / "conf" / BrokerSetup.BRIDGE_CONFIG).exists()
+
+    def test_blank_host_from_environment_file_disables_bridge(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("MQTT_BRIDGE_HOST", "")
+        assert render_bridge(BrokerSettings()) is None
 
     @pytest.mark.parametrize(
         "host", ["broker.emqx.io\nconnection evil", "broker emqx", "-broker.io", "broker.io/path"]

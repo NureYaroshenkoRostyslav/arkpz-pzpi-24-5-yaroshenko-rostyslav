@@ -9,7 +9,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.constants import BrokerSetup, DeviceMessaging
@@ -27,6 +27,13 @@ class BrokerSettings(BaseSettings):
     mqtt_bridge_client_id: str = Field(
         BrokerSetup.DEFAULT_BRIDGE_CLIENT_ID, pattern=BrokerSetup.CLIENT_ID_PATTERN
     )
+
+    @field_validator("mqtt_bridge_host", mode="before")
+    @classmethod
+    def _blank_host_disables_bridge(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
 
 @dataclass(frozen=True, slots=True)
