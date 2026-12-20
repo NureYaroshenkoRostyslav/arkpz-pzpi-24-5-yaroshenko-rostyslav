@@ -55,7 +55,9 @@ bool MqttUplink::sendStatus(const std::string& body) {
 }
 
 void MqttUplink::disconnect() {
-    client_.disconnect();
+    if (client_.connected()) {
+        client_.disconnect();
+    }
 }
 
 const char* MqttUplink::name() const {
